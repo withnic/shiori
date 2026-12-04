@@ -199,30 +199,18 @@ func TestRunHelpVersionAndErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("subcommand help writes only to stdout", func(t *testing.T) {
-		var stdout, stderr bytes.Buffer
-		code := Run([]string{"find", "-h"}, Deps{Stdout: &stdout, Stderr: &stderr})
-		if code != apperr.ExitOK {
-			t.Errorf("Run(find -h) = %d, want 0", code)
-		}
-		if !strings.Contains(stdout.String(), "Usage: shiori") {
-			t.Errorf("stdout missing usage: %q", stdout.String())
-		}
-		if stderr.Len() != 0 {
-			t.Errorf("expected empty stderr on subcommand -h, got %q", stderr.String())
-		}
-	})
-
-	t.Run("unimplemented subcommand stubs", func(t *testing.T) {
-		for _, sub := range []string{"grep", "doctor"} {
+	t.Run("all subcommands help writes only to stdout", func(t *testing.T) {
+		for _, sub := range []string{"init", "sync", "find", "slice", "grep", "doctor"} {
 			var stdout, stderr bytes.Buffer
-			code := Run([]string{sub}, Deps{Stdout: &stdout, Stderr: &stderr})
-			if code != apperr.ExitInvalidArgs {
-				t.Errorf("Run(%s) = %d, want %d", sub, code, apperr.ExitInvalidArgs)
+			code := Run([]string{sub, "-h"}, Deps{Stdout: &stdout, Stderr: &stderr})
+			if code != apperr.ExitOK {
+				t.Errorf("Run(%s -h) = %d, want 0", sub, code)
 			}
-			want := "E_INVALID_ARGS: " + sub + " is not implemented yet"
-			if !strings.Contains(stderr.String(), want) {
-				t.Errorf("stderr = %q, want substring %q", stderr.String(), want)
+			if !strings.Contains(stdout.String(), "Usage: shiori") {
+				t.Errorf("%s stdout missing usage: %q", sub, stdout.String())
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("%s expected empty stderr on -h, got %q", sub, stderr.String())
 			}
 		}
 	})

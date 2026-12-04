@@ -74,25 +74,18 @@ func Run(args []string, deps Deps) int {
 		err = runFind(subArgs, deps)
 	case "slice":
 		err = runSlice(subArgs, deps)
-	case "grep", "doctor":
-		err = runStub(first, subArgs, deps)
+	case "grep":
+		err = runGrep(subArgs, deps)
+	case "doctor":
+		code, docErr := runDoctor(subArgs, deps)
+		if docErr != nil {
+			return writeError(deps.Stderr, docErr)
+		}
+		return code
 	default:
 		err = apperr.InvalidArgs("unknown subcommand: " + first)
 	}
 	return writeError(deps.Stderr, err)
-}
-
-func runStub(name string, args []string, deps Deps) error {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.Usage = func() {}
-	if _, err := ParseInterspersed(fs, args, deps.Stderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			printUsage(deps.Stdout)
-			return nil
-		}
-		return err
-	}
-	return apperr.InvalidArgs(name + " is not implemented yet")
 }
 
 // ParseInterspersed parses flags and positional arguments in any order using
