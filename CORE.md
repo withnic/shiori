@@ -28,11 +28,12 @@
 - **知見の還元**: 実装・レビュー中に判明したドメイン仕様・設計判断・環境制約は、`docs/design/` へ簡潔に反映して正本を最新に保つこと。
 - **3 層アーキテクチャ（厳守）**: 「言語標準のエントリーポイント」×「機能ごとの縦割り（`features/`）× 3 層」で作る。依存は Presentation → Core ← Infra（または Presentation → Core → Infra）の一方向。Core は UI・HTTP・CLI フレームワーク・標準出力・SQL・ファイルパス操作を直接書かず、import もしない。Presentation は入力を検証して Core を呼び、結果を整形するだけにする。Infra には業務判断を書かない。4 層以上に分けない。`shared/` には 2 つ以上の機能が使う基盤だけを置く。依存の向きは 04 §5 のテスト・リンターで検査し、落ちたら検査を緩めずにコードを直す。言語ごとの配置・迷ったときの基準・例外は `docs/design/04_architecture_rules.md` に従う。
 - **起点探索（Start-From-Target）**: 全リポジトリの無差別な `grep` / `rg` やディレクトリ走査を禁止する。Level 1 では指示された起点ファイルと対応テストのみを読み、呼び出し元・型定義・依存パッケージの調査は、コンパイルエラーやスタックトレースから辿る場合および Level 2 以降でのみ許可する。
-- **shiori によるコード探索（優先使用）**: リポジトリ内のシンボル探索・コード読込・横断検索には `shiori` を使うこと。
-  * 1 手目は `shiori find <query>` で座標（`<path>:<start>-<end> (<total>L)`）を引く。
-  * 対象範囲の読込は `shiori slice <file> <start>-<end>` を使う（`<= 80L` の小規模ファイルのみ `shiori slice <file> all` 可）。
-  * シンボル以外の横断テキスト検索は `rg` / `grep` ではなく `shiori grep <pattern>` を使う。
-  * `.shiori/index.tsv` を直接丸読みしない（必ず `shiori find` 経由で引く）。
+- **shiori によるコード探索（優先使用）**: リポジトリ内のシンボル探索・巨大ファイル把握・範囲読込には `shiori` を使うこと。
+  * シンボル探索は `shiori find <query>`（必要に応じて `--read 1`〜`3`・`--max-lines 60` で上位コードも同時展開、テストを含める場合のみ `--include-tests`）を使う。
+  * 巨大ファイルの全体像は丸読みせず `shiori outline <file>` で目次だけ確認する。
+  * 対象範囲の読込は `shiori slice <file> <start>-<end>` またはバッチ `shiori slice f1:10-40 f2:50-90` を使う（`<= 80L` の小規模ファイルのみ `all` 可）。
+  * 巨大関数内の行検索には `shiori grep <pattern> [path] --context 5` を使う（デフォルトでテスト除外、`--include-tests` で解除）。
+  * `.shiori/index.tsv` を直接丸読みしない（必ず `shiori find` / `outline` 経由で引く）。
 - **段階的エスカレーション修復（各 Level 最大 3 回・計 3 段階）**:
   1. **Level 1（局所修正）**: 公開 I/F を変えず、該当関数・ロジック・型不整合の局所修正で完結させる。
   2. **Level 2（周辺・構造修正）**: 前回までの失敗履歴を踏まえ、呼び出し元・依存関係・OS 差異・環境依存を含めて構造修正する。

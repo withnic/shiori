@@ -72,6 +72,8 @@ func Run(args []string, deps Deps) int {
 		err = runSync(subArgs, deps)
 	case "find":
 		err = runFind(subArgs, deps)
+	case "outline":
+		err = runOutline(subArgs, deps)
 	case "slice":
 		err = runSlice(subArgs, deps)
 	case "grep":
@@ -179,6 +181,7 @@ Commands:
   init      Initialize .shiori index and optional hooks
   sync      Synchronize coordinate index
   find      Search symbols in the coordinate index
+  outline   List all symbols in a single file
   slice     Extract a line range from a file
   grep      Search text safely across the repository
   doctor    Diagnose repository and index health

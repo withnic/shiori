@@ -431,3 +431,18 @@ func TestFindTestExclusionAndSignatureRanking(t *testing.T) {
 		}
 	})
 }
+
+func TestServiceOutline(t *testing.T) {
+	svc := NewService(&mockIndexSource{entries: sampleEntries()})
+
+	res, err := svc.Outline(context.Background(), "internal/auth/session.go", false)
+	if err != nil {
+		t.Fatalf("Outline failed: %v", err)
+	}
+	if res.RelPath != "internal/auth/session.go" || res.TotalLines != 310 || len(res.Entries) != 2 {
+		t.Fatalf("unexpected outline: %+v", res)
+	}
+
+	_, err = svc.Outline(context.Background(), "does/not/exist.go", false)
+	assertAppErrorCode(t, err, apperr.CodeNotFound)
+}

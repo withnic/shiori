@@ -11,6 +11,10 @@ const (
 	MaxLimit = 100
 	// MaxRead is the maximum allowed --read value for inline code expansion.
 	MaxRead = 10
+	// DefaultReadMaxLines is the default per-symbol line cap when using find --read.
+	DefaultReadMaxLines = 60
+	// MaxReadMaxLines is the maximum allowed --max-lines value for find --read.
+	MaxReadMaxLines = 250
 
 	// StaleLockWarning is emitted when Lazy Sync times out waiting for the index lock.
 	StaleLockWarning = "shiori: index is locked by another process; showing possibly stale results"
@@ -34,6 +38,14 @@ type FindResult struct {
 	ExcludedTests int
 	Truncated     bool
 	Warnings      []string
+}
+
+// OutlineResult holds all indexed symbols for a single repository file.
+type OutlineResult struct {
+	RelPath    string
+	TotalLines int
+	Entries    []index.SymbolEntry
+	Warnings   []string
 }
 
 // ValidKinds lists all recognized symbol kinds across Go, TypeScript/JavaScript, and Rust.

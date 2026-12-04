@@ -9,6 +9,7 @@ import (
 
 	"shiori/internal/features/index"
 	"shiori/internal/shared/apperr"
+	"shiori/internal/shared/ignore"
 )
 
 // IndexSource abstracts lazy synchronization and loading of symbol entries.
@@ -125,33 +126,55 @@ func (s *Service) Find(ctx context.Context, opts FindOptions) (FindResult, error
 	return result, nil
 }
 
+// Outline returns all indexed symbols for a single repository-relative file
+// in line-number order (optionally running Lazy Sync first).
+func (s *Service) Outline(ctx context.Context, rawFile string, noSync bool) (OutlineResult, error) {
+	relPath, err := normalizePathPrefix(rawFile)
+	if err != nil {
+		return OutlineResult{}, err
+	}
+	if relPath == "" {
+		return OutlineResult{}, apperr.InvalidArgs("outline requires a repository-relative file path")
+	}
+
+	var result OutlineResult
+	result.RelPath = relPath
+
+	if !noSync {
+		if err := s.source.Sync(ctx); err != nil {
+			if isLockTimeout(err) {
+				result.Warnings = append(result.Warnings, StaleLockWarning)
+			} else {
+				return OutlineResult{}, err
+			}
+		}
+	}
+
+	entries, err := s.source.Load(ctx)
+	if err != nil {
+		return OutlineResult{}, err
+	}
+
+	for _, e := range entries {
+		if e.RelPath != relPath {
+			continue
+		}
+		if result.TotalLines == 0 {
+			result.TotalLines = e.TotalLines
+		}
+		result.Entries = append(result.Entries, e)
+	}
+
+	if len(result.Entries) == 0 {
+		return OutlineResult{}, apperr.NotFound(fmt.Sprintf("no indexed symbols found for %q (check path or run 'shiori sync')", relPath))
+	}
+	return result, nil
+}
+
 // IsTestFile reports whether a POSIX relative path points to a test file
 // across Go, TypeScript/JavaScript, and Rust conventions.
 func IsTestFile(relPath string) bool {
-	lower := strings.ToLower(relPath)
-	base := path.Base(lower)
-
-	// Go test files
-	if strings.HasSuffix(base, "_test.go") {
-		return true
-	}
-	// Rust test files or integration tests directory
-	if strings.HasSuffix(base, "_test.rs") || strings.HasPrefix(lower, "tests/") || strings.Contains(lower, "/tests/") {
-		return true
-	}
-	// TypeScript / JavaScript test files or __tests__ directory
-	if strings.HasPrefix(lower, "__tests__/") || strings.Contains(lower, "/__tests__/") {
-		return true
-	}
-	for _, suffix := range []string{
-		".test.ts", ".test.tsx", ".test.js", ".test.jsx", ".test.mts", ".test.cts",
-		".spec.ts", ".spec.tsx", ".spec.js", ".spec.jsx", ".spec.mts", ".spec.cts",
-	} {
-		if strings.HasSuffix(base, suffix) {
-			return true
-		}
-	}
-	return false
+	return ignore.IsTestFile(relPath)
 }
 
 func parseLangFilter(langs []string) (map[index.Language]struct{}, error) {

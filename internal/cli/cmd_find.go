@@ -50,6 +50,7 @@ func runFind(args []string, deps Deps) error {
 	noSync := fs.Bool("no-sync", false, "skip lazy sync before searching")
 	includeTests := fs.Bool("include-tests", false, "include test files in results")
 	readCount := fs.Int("read", 0, "inline-expand code for top N matched symbols (0-10)")
+	maxLines := fs.Int("max-lines", find.DefaultReadMaxLines, "maximum lines expanded per symbol with --read (1-250)")
 
 	positional, err := ParseInterspersed(fs, args, deps.Stderr)
 	if err != nil {
@@ -64,6 +65,9 @@ func runFind(args []string, deps Deps) error {
 	}
 	if *readCount < 0 || *readCount > find.MaxRead {
 		return apperr.InvalidArgs(fmt.Sprintf("--read must be between 0 and %d, got %d", find.MaxRead, *readCount))
+	}
+	if *maxLines < 1 || *maxLines > find.MaxReadMaxLines {
+		return apperr.InvalidArgs(fmt.Sprintf("--max-lines must be between 1 and %d, got %d", find.MaxReadMaxLines, *maxLines))
 	}
 
 	visited := make(map[string]bool)
@@ -124,12 +128,18 @@ func runFind(args []string, deps Deps) error {
 		n := min(*readCount, len(res.Entries))
 		for i := 0; i < n; i++ {
 			e := res.Entries[i]
+			reqEnd := e.EndLine
+			capped := false
+			if reqEnd-e.StartLine+1 > *maxLines {
+				reqEnd = e.StartLine + *maxLines - 1
+				capped = true
+			}
 			fmt.Fprintln(deps.Stdout)
-			fmt.Fprintf(deps.Stdout, "=== %s:%d-%d (%dL) ===\n", e.RelPath, e.StartLine, e.EndLine, e.TotalLines)
+			fmt.Fprintf(deps.Stdout, "=== %s:%d-%d (%dL) ===\n", e.RelPath, e.StartLine, reqEnd, e.TotalLines)
 			sr, sliceErr := sliceSvc.Slice(slice.SliceRequest{
 				File:      e.RelPath,
 				StartLine: e.StartLine,
-				EndLine:   e.EndLine,
+				EndLine:   reqEnd,
 			})
 			if sliceErr != nil {
 				fmt.Fprintf(deps.Stdout, "(skipped: %v)\n", sliceErr)
@@ -137,6 +147,11 @@ func runFind(args []string, deps Deps) error {
 			}
 			for _, line := range sr.Lines {
 				fmt.Fprintf(deps.Stdout, "%d: %s\n", line.LineNum, line.Content)
+			}
+			if capped {
+				remaining := e.EndLine - reqEnd
+				fmt.Fprintf(deps.Stdout, "... (%d more lines; run 'shiori slice %s %d-%d')\n",
+					remaining, e.RelPath, reqEnd+1, e.EndLine)
 			}
 		}
 	}
@@ -154,7 +169,7 @@ func splitCSVFlag(raw string, wasSet bool) []string {
 }
 
 func printFindUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: shiori find <query...> [--lang <csv>] [--kind <csv>] [--path <prefix>] [--limit 30] [--read N] [--include-tests] [--no-sync]
+	fmt.Fprint(w, `Usage: shiori find <query...> [--lang <csv>] [--kind <csv>] [--path <prefix>] [--limit 30] [--read N] [--max-lines 60] [--include-tests] [--no-sync]
 
 Search symbols in the coordinate index (.shiori/index.tsv).
 Test files are excluded by default; pass --include-tests to include them.
@@ -166,6 +181,7 @@ Options:
   --path <prefix>   Filter by repository-relative path prefix
   --limit <int>     Maximum number of results to display (1-100, default 30)
   --read <int>      Inline-expand code for top N matched symbols (0-10, default 0)
+  --max-lines <int> Maximum lines expanded per symbol with --read (1-250, default 60)
   --include-tests   Include test files (*_test.go, *.test.ts, etc.) in results
   --no-sync         Skip lazy sync and search the existing index directly
   -h, --help        Show this help message

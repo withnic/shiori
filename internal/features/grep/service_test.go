@@ -65,10 +65,93 @@ func TestServiceGrepSubstringAndCaseInsensitive(t *testing.T) {
 		{RelPath: "b.go", LineNum: 2, Content: "HELLO_CONST = 1"},
 	}
 	for i, w := range want {
-		if res.Matches[i] != w {
-			t.Errorf("match[%d] = %+v, want %+v", i, res.Matches[i], w)
+		got := res.Matches[i]
+		if got.RelPath != w.RelPath || got.LineNum != w.LineNum || got.Content != w.Content {
+			t.Errorf("match[%d] = %+v, want %+v", i, got, w)
 		}
 	}
+}
+
+func TestServiceGrepTestExclusionAndContext(t *testing.T) {
+	repo := &fakeRepo{
+		files: []memFile{
+			{relPath: "pkg/app.go", data: []byte("line1\nline2\nneedle := 42\nline4\nline5\n")},
+			{relPath: "pkg/app_test.go", data: []byte("func TestNeedle() { _ = needle }\n")},
+		},
+	}
+	svc := NewService(repo)
+
+	t.Run("default excludes test files and attaches context lines", func(t *testing.T) {
+		res, err := svc.Grep(context.Background(), GrepOptions{
+			Pattern: "needle",
+			Limit:   DefaultLimit,
+			MaxCols: DefaultMaxCols,
+			Context: 1,
+		})
+		if err != nil {
+			t.Fatalf("Grep failed: %v", err)
+		}
+		if res.ExcludedTests != 1 {
+			t.Fatalf("ExcludedTests = %d, want 1", res.ExcludedTests)
+		}
+		if len(res.Matches) != 1 {
+			t.Fatalf("got %d matches, want 1", len(res.Matches))
+		}
+		m := res.Matches[0]
+		if m.RelPath != "pkg/app.go" || m.LineNum != 3 {
+			t.Fatalf("unexpected match: %+v", m)
+		}
+		if len(m.Before) != 1 || m.Before[0].LineNum != 2 || m.Before[0].Content != "line2" {
+			t.Errorf("Before = %+v, want line 2", m.Before)
+		}
+		if len(m.After) != 1 || m.After[0].LineNum != 4 || m.After[0].Content != "line4" {
+			t.Errorf("After = %+v, want line 4", m.After)
+		}
+	})
+
+	t.Run("IncludeTests includes test files", func(t *testing.T) {
+		res, err := svc.Grep(context.Background(), GrepOptions{
+			Pattern:      "needle",
+			Limit:        DefaultLimit,
+			MaxCols:      DefaultMaxCols,
+			IncludeTests: true,
+		})
+		if err != nil {
+			t.Fatalf("Grep failed: %v", err)
+		}
+		if len(res.Matches) != 2 || res.ExcludedTests != 0 {
+			t.Fatalf("got %d matches, excluded=%d; want 2, 0", len(res.Matches), res.ExcludedTests)
+		}
+	})
+
+	t.Run("explicit test file path still matches without IncludeTests", func(t *testing.T) {
+		res, err := svc.Grep(context.Background(), GrepOptions{
+			Pattern: "needle",
+			Path:    "pkg/app_test.go",
+			Limit:   DefaultLimit,
+			MaxCols: DefaultMaxCols,
+		})
+		if err != nil {
+			t.Fatalf("Grep failed: %v", err)
+		}
+		if len(res.Matches) != 2 {
+			// fakeRepo ignores Path filter, so both files are visited when includeTests is enabled by explicit test path.
+			t.Fatalf("got %d matches, want 2", len(res.Matches))
+		}
+	})
+
+	t.Run("context out of range rejected", func(t *testing.T) {
+		_, err := svc.Grep(context.Background(), GrepOptions{
+			Pattern: "needle",
+			Limit:   DefaultLimit,
+			MaxCols: DefaultMaxCols,
+			Context: MaxContext + 1,
+		})
+		var ae *apperr.AppError
+		if !errors.As(err, &ae) || ae.Code != apperr.CodeInvalidArgs {
+			t.Fatalf("got err=%v, want E_INVALID_ARGS", err)
+		}
+	})
 }
 
 func TestServiceGrepRegexMode(t *testing.T) {

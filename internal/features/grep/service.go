@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"shiori/internal/shared/apperr"
+	"shiori/internal/shared/ignore"
 )
 
 // Repository abstracts safe, streaming file enumeration for grep.
@@ -84,6 +85,13 @@ func (s *Service) Grep(ctx context.Context, opts GrepOptions) (GrepResult, error
 			fmt.Sprintf("--max-cols must be between %d and %d, got %d", MinMaxCols, MaxMaxCols, opts.MaxCols),
 		)
 	}
+	if opts.Context < MinContext || opts.Context > MaxContext {
+		return GrepResult{}, apperr.InvalidArgs(
+			fmt.Sprintf("--context must be between %d and %d, got %d", MinContext, MaxContext, opts.Context),
+		)
+	}
+
+	includeTests := opts.IncludeTests || (opts.Path != "" && ignore.IsTestFile(opts.Path))
 
 	var result GrepResult
 	err = s.repo.WalkFiles(ctx, opts.Path, func(relPath string, data []byte) (bool, error) {
@@ -94,20 +102,42 @@ func (s *Service) Grep(ctx context.Context, opts GrepOptions) (GrepResult, error
 			return true, nil
 		}
 
+		isTest := ignore.IsTestFile(relPath)
 		lines := splitNormalizedLines(data)
 		for i, line := range lines {
 			if !matcher.match(line) {
+				continue
+			}
+			if isTest && !includeTests {
+				result.ExcludedTests++
 				continue
 			}
 			if len(result.Matches) >= opts.Limit {
 				result.Truncated = true
 				return false, nil
 			}
-			result.Matches = append(result.Matches, GrepMatch{
+			m := GrepMatch{
 				RelPath: relPath,
 				LineNum: i + 1,
 				Content: truncateRunes(line, opts.MaxCols),
-			})
+			}
+			if opts.Context > 0 {
+				startBefore := max(0, i-opts.Context)
+				for j := startBefore; j < i; j++ {
+					m.Before = append(m.Before, ContextLine{
+						LineNum: j + 1,
+						Content: truncateRunes(lines[j], opts.MaxCols),
+					})
+				}
+				endAfter := min(len(lines)-1, i+opts.Context)
+				for j := i + 1; j <= endAfter; j++ {
+					m.After = append(m.After, ContextLine{
+						LineNum: j + 1,
+						Content: truncateRunes(lines[j], opts.MaxCols),
+					})
+				}
+			}
+			result.Matches = append(result.Matches, m)
 		}
 		return true, nil
 	})
