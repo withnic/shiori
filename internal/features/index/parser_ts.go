@@ -645,9 +645,23 @@ func (s *tsScanner) tryParseTopLevelDecl(decoratorStartLine int) bool {
 				return false
 			}
 			return s.parseTypeDecl(declStart, startLine)
+		case "let", "var":
+			if hasAbstract || hasAsync || hasConst || hasDefault {
+				l.Restore(declStart)
+				return false
+			}
+			s.skipStatementEnd("")
+			return true
 		case "namespace", "module":
+			if hasAbstract || hasAsync || hasConst || hasDefault {
+				l.Restore(declStart)
+				return false
+			}
 			// MVP excludes namespace/module and anything nested inside them.
-			s.skipNamespaceOrModule()
+			if !s.trySkipNamespaceOrModule() {
+				l.Restore(declStart)
+				return false
+			}
 			return true
 		default:
 			l.Restore(declStart)
@@ -994,27 +1008,77 @@ func (s *tsScanner) tryParseConstArrow(declStart LexerState, startLine int) bool
 	return true
 }
 
-func (s *tsScanner) skipNamespaceOrModule() {
+// trySkipNamespaceOrModule checks whether `namespace` / `module` is an actual
+// declaration (followed on the same line by a dotted identifier + '{' or a
+// string literal) and skips its body/statement. Returns false when the keyword is
+// used as an ordinary identifier (e.g. `module.exports = foo` or
+// `import module from 'x'`).
+func (s *tsScanner) trySkipNamespaceOrModule() bool {
 	l := s.l
+	// Skip horizontal spaces and same-line block comments only.
 	for !l.EOF() {
-		l.SkipTrivia()
-		if l.EOF() {
-			return
-		}
-		ch := l.Peek()
-		if ch == '{' {
-			l.SkipBalancedBrace()
-			return
-		}
-		if ch == ';' {
-			l.Advance()
-			return
-		}
-		if l.SkipNonCode() {
+		if l.SkipSpaces() {
 			continue
 		}
-		l.Advance()
+		if l.Peek() == '/' && l.PeekAt(1) == '*' {
+			beforeLine := l.Line()
+			l.SkipBlockComment()
+			if l.Line() > beforeLine {
+				return false
+			}
+			continue
+		}
+		break
 	}
+	if l.EOF() {
+		return false
+	}
+
+	ch := l.Peek()
+	if ch == '"' || ch == '\'' {
+		if ch == '"' {
+			l.SkipDoubleQuoteString()
+		} else {
+			l.SkipSingleQuoteString()
+		}
+		afterStr := l.Save()
+		l.SkipTrivia()
+		if l.Peek() == '{' {
+			l.SkipBalancedBrace()
+			return true
+		}
+		if l.Peek() == ';' {
+			l.Advance()
+			return true
+		}
+		l.Restore(afterStr)
+		return true
+	}
+
+	if isTSIdentStart(ch) {
+		readIdent(l)
+		for !l.EOF() {
+			saved := l.Save()
+			l.SkipTrivia()
+			if l.Peek() == '.' {
+				l.Advance()
+				l.SkipTrivia()
+				if isTSIdentStart(l.Peek()) {
+					readIdent(l)
+					continue
+				}
+			}
+			l.Restore(saved)
+			break
+		}
+		l.SkipTrivia()
+		if l.Peek() == '{' {
+			l.SkipBalancedBrace()
+			return true
+		}
+	}
+
+	return false
 }
 
 // findBodyBraceAfterParams scans after a parameter list ')' to locate the

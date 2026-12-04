@@ -341,6 +341,67 @@ export class EdgeMethods {
 				{RelPath: "web/Card.jsx", StartLine: 1, EndLine: 3, TotalLines: 3, Lang: LangJavaScript, Kind: "function", Signature: "export function Card()"},
 			},
 		},
+		{
+			name:    "commonjs_module_exports_and_import_module_identifier",
+			relPath: "src/cjs.js",
+			src: `const foo = 1
+module.exports = foo
+function bar() {
+  return 1
+}
+`,
+			wantTotal: 5,
+			want: []SymbolEntry{
+				{RelPath: "src/cjs.js", StartLine: 3, EndLine: 5, TotalLines: 5, Lang: LangJavaScript, Kind: "function", Signature: "function bar()"},
+			},
+		},
+		{
+			name:    "module_as_identifier_and_real_namespace_module_decls",
+			relPath: "src/mod_ident.ts",
+			src: `import module from "node:module"
+
+namespace Outer.Inner {
+  export function hidden() {
+    return 0;
+  }
+}
+
+declare module "*.svg"
+
+declare module "pkg" {
+  export function ambient(): void;
+}
+
+export function visible() {
+  return module;
+}
+`,
+			wantTotal: 17,
+			want: []SymbolEntry{
+				{RelPath: "src/mod_ident.ts", StartLine: 15, EndLine: 17, TotalLines: 17, Lang: LangTypeScript, Kind: "function", Signature: "export function visible()"},
+			},
+		},
+		{
+			name:    "let_and_var_function_and_class_expressions_excluded",
+			relPath: "src/let_var.ts",
+			src: `let x = function foo() {
+  return 1
+}
+var y = class Bar {
+  m() {}
+}
+export let z = function baz() {
+  return 2
+}
+export function realFunc() {
+  return 3
+}
+`,
+			wantTotal: 12,
+			want: []SymbolEntry{
+				{RelPath: "src/let_var.ts", StartLine: 10, EndLine: 12, TotalLines: 12, Lang: LangTypeScript, Kind: "function", Signature: "export function realFunc()"},
+			},
+		},
 	}
 
 	p := NewTSParser()
