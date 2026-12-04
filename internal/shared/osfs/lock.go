@@ -33,14 +33,41 @@ type FileLock struct {
 	removeFn func(string) error
 }
 
+type lockOps struct {
+	readFile func(string) ([]byte, error)
+	stat     func(string) (os.FileInfo, error)
+	remove   func(string) error
+}
+
+func defaultLockOps() lockOps {
+	return lockOps{
+		readFile: os.ReadFile,
+		stat:     os.Stat,
+		remove:   os.Remove,
+	}
+}
+
 // AcquireLock creates an exclusive lock file at path using O_CREATE|O_EXCL.
 // It polls every 50ms up to 3s (E_LOCK_TIMEOUT) and reclaims locks older than 10s.
 func AcquireLock(path string, clk clock.Clock, sleeper clock.Sleeper) (*FileLock, error) {
+	return acquireLock(path, clk, sleeper, defaultLockOps())
+}
+
+func acquireLock(path string, clk clock.Clock, sleeper clock.Sleeper, ops lockOps) (*FileLock, error) {
 	if clk == nil {
 		clk = clock.RealClock{}
 	}
 	if sleeper == nil {
 		sleeper = clock.RealSleeper{}
+	}
+	if ops.readFile == nil {
+		ops.readFile = os.ReadFile
+	}
+	if ops.stat == nil {
+		ops.stat = os.Stat
+	}
+	if ops.remove == nil {
+		ops.remove = os.Remove
 	}
 
 	start := clk.Now()
@@ -54,22 +81,22 @@ func AcquireLock(path string, clk clock.Clock, sleeper clock.Sleeper) (*FileLock
 			data, marshalErr := json.Marshal(payload)
 			if marshalErr != nil {
 				_ = f.Close()
-				_ = os.Remove(path)
+				_ = ops.remove(path)
 				return nil, apperr.IOFailure("marshal lock info", marshalErr)
 			}
 			if _, writeErr := f.Write(data); writeErr != nil {
 				_ = f.Close()
-				_ = os.Remove(path)
+				_ = ops.remove(path)
 				return nil, apperr.IOFailure("write lock file "+path, writeErr)
 			}
 			if closeErr := f.Close(); closeErr != nil {
-				_ = os.Remove(path)
+				_ = ops.remove(path)
 				return nil, apperr.IOFailure("close lock file "+path, closeErr)
 			}
 			return &FileLock{
 				path:     path,
 				sleeper:  sleeper,
-				removeFn: os.Remove,
+				removeFn: ops.remove,
 			}, nil
 		}
 
@@ -77,7 +104,10 @@ func AcquireLock(path string, clk clock.Clock, sleeper clock.Sleeper) (*FileLock
 			return nil, apperr.IOFailure("create lock file "+path, err)
 		}
 
-		if tryReclaimStaleLock(path, clk, sleeper) {
+		if tryReclaimStaleLock(path, clk, sleeper, ops) {
+			if clk.Now().Sub(start) >= LockTimeout {
+				return nil, apperr.LockTimeout("timed out waiting for lock " + path)
+			}
 			continue
 		}
 
@@ -101,9 +131,11 @@ func (l *FileLock) Release() error {
 
 // tryReclaimStaleLock checks whether the lock file at path is stale and removes
 // it only if a re-read immediately prior to deletion confirms the file has not
-// been replaced by another process.
-func tryReclaimStaleLock(path string, clk clock.Clock, sleeper clock.Sleeper) bool {
-	raw, err := os.ReadFile(path)
+// been replaced by another process. It returns true only when the stale lock
+// was removed (or had already vanished), so that persistent deletion failures
+// fall through to normal timeout handling.
+func tryReclaimStaleLock(path string, clk clock.Clock, sleeper clock.Sleeper, ops lockOps) bool {
+	raw, err := ops.readFile(path)
 	if err != nil {
 		// If the lock disappeared while we tried to read it, retry O_EXCL right away.
 		return os.IsNotExist(err)
@@ -116,7 +148,7 @@ func tryReclaimStaleLock(path string, clk clock.Clock, sleeper clock.Sleeper) bo
 			return false
 		}
 		// Re-read immediately before deleting to avoid removing a newer lock.
-		raw2, err2 := os.ReadFile(path)
+		raw2, err2 := ops.readFile(path)
 		if err2 != nil {
 			return os.IsNotExist(err2)
 		}
@@ -127,12 +159,11 @@ func tryReclaimStaleLock(path string, clk clock.Clock, sleeper clock.Sleeper) bo
 		if info2.PID != info.PID || info2.CreatedAtUnixNano != info.CreatedAtUnixNano {
 			return false
 		}
-		_ = removeWithRetry(path, sleeper, os.Remove)
-		return true
+		return removeWithRetry(path, sleeper, ops.remove) == nil
 	}
 
 	// Corrupt or unparseable JSON: fall back to file mtime.
-	fi, statErr := os.Stat(path)
+	fi, statErr := ops.stat(path)
 	if statErr != nil {
 		return os.IsNotExist(statErr)
 	}
@@ -141,17 +172,16 @@ func tryReclaimStaleLock(path string, clk clock.Clock, sleeper clock.Sleeper) bo
 	}
 
 	// Re-read and re-stat immediately before deleting.
-	raw2, err2 := os.ReadFile(path)
+	raw2, err2 := ops.readFile(path)
 	if err2 != nil {
 		return os.IsNotExist(err2)
 	}
-	fi2, statErr2 := os.Stat(path)
+	fi2, statErr2 := ops.stat(path)
 	if statErr2 != nil {
 		return os.IsNotExist(statErr2)
 	}
 	if !bytes.Equal(raw, raw2) || !fi2.ModTime().Equal(fi.ModTime()) {
 		return false
 	}
-	_ = removeWithRetry(path, sleeper, os.Remove)
-	return true
+	return removeWithRetry(path, sleeper, ops.remove) == nil
 }

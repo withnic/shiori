@@ -1,6 +1,7 @@
 package ignore
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -8,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"shiori/internal/shared/apperr"
 	"shiori/internal/shared/pathutil"
 )
 
@@ -98,10 +100,37 @@ func NewMatcher() *Matcher {
 
 // LoadMatcher walks repoRoot (without following symlinks and skipping default
 // excluded directories) and loads all .gitignore files into a Matcher.
+// Failures accessing repoRoot itself or reading a .gitignore file return
+// E_IO_FAILURE; unreadable subdirectories are skipped so traversal continues.
 func LoadMatcher(repoRoot string) (*Matcher, error) {
+	return loadMatcher(repoRoot, os.ReadFile)
+}
+
+func loadMatcher(repoRoot string, readFile func(string) ([]byte, error)) (*Matcher, error) {
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+	info, err := os.Stat(repoRoot)
+	if err != nil {
+		return nil, apperr.IOFailure("stat repo root "+repoRoot, err)
+	}
+	if !info.IsDir() {
+		return nil, apperr.IOFailure("repo root is not a directory: "+repoRoot, errors.New("not a directory"))
+	}
+
 	m := NewMatcher()
-	err := filepath.WalkDir(repoRoot, func(p string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(repoRoot, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			if p == repoRoot {
+				return apperr.IOFailure("walk repo root "+repoRoot, walkErr)
+			}
+			if filepath.Base(p) == ".gitignore" {
+				return apperr.IOFailure("access gitignore "+p, walkErr)
+			}
+			// Unreadable subdirectories are skipped so traversal can continue.
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -119,13 +148,13 @@ func LoadMatcher(repoRoot string) (*Matcher, error) {
 		if d.Name() != ".gitignore" {
 			return nil
 		}
-		rel, err := filepath.Rel(repoRoot, filepath.Dir(p))
-		if err != nil {
-			return nil
+		rel, relErr := filepath.Rel(repoRoot, filepath.Dir(p))
+		if relErr != nil {
+			return apperr.IOFailure("resolve relative path for "+p, relErr)
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return nil
+		data, readErr := readFile(p)
+		if readErr != nil {
+			return apperr.IOFailure("read gitignore "+p, readErr)
 		}
 		m.AddGitIgnore(filepath.ToSlash(rel), data)
 		return nil

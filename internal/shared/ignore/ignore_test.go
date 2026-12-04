@@ -1,10 +1,13 @@
 package ignore
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"shiori/internal/shared/apperr"
 )
 
 func TestGitIgnorePatterns(t *testing.T) {
@@ -271,4 +274,63 @@ func TestLoadMatcherFromDisk(t *testing.T) {
 	if m.IsIgnored("sub/keep.log", false) {
 		t.Errorf("expected sub/keep.log to be re-included by sub/.gitignore")
 	}
+}
+
+func TestLoadMatcherErrors(t *testing.T) {
+	t.Run("nonexistent repo root returns E_IO_FAILURE", func(t *testing.T) {
+		missing := filepath.Join(t.TempDir(), "does-not-exist")
+		_, err := LoadMatcher(missing)
+		if err == nil {
+			t.Fatal("expected error for nonexistent repo root, got nil")
+		}
+		var appErr *apperr.AppError
+		if !errors.As(err, &appErr) {
+			t.Fatalf("expected *apperr.AppError, got %T: %v", err, err)
+		}
+		if appErr.Code != apperr.CodeIOFailure {
+			t.Errorf("Code = %q, want %q", appErr.Code, apperr.CodeIOFailure)
+		}
+		if appErr.ExitCode() != apperr.ExitIOFailure {
+			t.Errorf("ExitCode = %d, want %d", appErr.ExitCode(), apperr.ExitIOFailure)
+		}
+	})
+
+	t.Run("file path as repo root returns E_IO_FAILURE", func(t *testing.T) {
+		dir := t.TempDir()
+		filePath := filepath.Join(dir, "not-a-dir")
+		if err := os.WriteFile(filePath, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadMatcher(filePath)
+		if err == nil {
+			t.Fatal("expected error when repo root is a file, got nil")
+		}
+		var appErr *apperr.AppError
+		if !errors.As(err, &appErr) || appErr.Code != apperr.CodeIOFailure {
+			t.Fatalf("expected E_IO_FAILURE, got %v", err)
+		}
+	})
+
+	t.Run("unreadable gitignore returns E_IO_FAILURE", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := loadMatcher(root, func(string) ([]byte, error) {
+			return nil, errors.New("permission denied")
+		})
+		if err == nil {
+			t.Fatal("expected error when .gitignore cannot be read, got nil")
+		}
+		var appErr *apperr.AppError
+		if !errors.As(err, &appErr) {
+			t.Fatalf("expected *apperr.AppError, got %T: %v", err, err)
+		}
+		if appErr.Code != apperr.CodeIOFailure {
+			t.Errorf("Code = %q, want %q", appErr.Code, apperr.CodeIOFailure)
+		}
+		if appErr.ExitCode() != apperr.ExitIOFailure {
+			t.Errorf("ExitCode = %d, want %d", appErr.ExitCode(), apperr.ExitIOFailure)
+		}
+	})
 }

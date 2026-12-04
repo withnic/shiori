@@ -311,6 +311,167 @@ func TestAcquireLockCorruptJSONMtimeFallback(t *testing.T) {
 	})
 }
 
+func TestAcquireLockStaleRemoveFailureTimesOut(t *testing.T) {
+	createdAt := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+	t.Run("valid JSON stale lock with failing remove", func(t *testing.T) {
+		dir := t.TempDir()
+		lockPath := filepath.Join(dir, "index.lock")
+		writeLockJSON(t, lockPath, LockInfo{
+			PID:               99999,
+			CreatedAtUnixNano: createdAt.UnixNano(),
+		})
+
+		fc := clock.NewFakeClock(createdAt.Add(10 * time.Second))
+		removeCalls := 0
+		ops := defaultLockOps()
+		ops.remove = func(string) error {
+			removeCalls++
+			return errors.New("permission denied")
+		}
+
+		_, err := acquireLock(lockPath, fc, fc, ops)
+		if err == nil {
+			t.Fatal("expected E_LOCK_TIMEOUT when stale lock cannot be removed, got nil")
+		}
+		var appErr *apperr.AppError
+		if !errors.As(err, &appErr) {
+			t.Fatalf("expected *apperr.AppError, got %T: %v", err, err)
+		}
+		if appErr.Code != apperr.CodeLockTimeout {
+			t.Errorf("Code = %q, want %q", appErr.Code, apperr.CodeLockTimeout)
+		}
+		if appErr.ExitCode() != apperr.ExitLockTimeout {
+			t.Errorf("ExitCode = %d, want %d", appErr.ExitCode(), apperr.ExitLockTimeout)
+		}
+		if removeCalls == 0 {
+			t.Errorf("expected remove to be attempted at least once")
+		}
+	})
+
+	t.Run("corrupt JSON stale lock with failing remove", func(t *testing.T) {
+		dir := t.TempDir()
+		lockPath := filepath.Join(dir, "index.lock")
+		if err := os.WriteFile(lockPath, []byte("{corrupt"), 0o600); err != nil {
+			t.Fatalf("WriteFile failed: %v", err)
+		}
+		if err := os.Chtimes(lockPath, createdAt, createdAt); err != nil {
+			t.Fatalf("Chtimes failed: %v", err)
+		}
+
+		fc := clock.NewFakeClock(createdAt.Add(10 * time.Second))
+		removeCalls := 0
+		ops := defaultLockOps()
+		ops.remove = func(string) error {
+			removeCalls++
+			return errors.New("sharing violation")
+		}
+
+		_, err := acquireLock(lockPath, fc, fc, ops)
+		if err == nil {
+			t.Fatal("expected E_LOCK_TIMEOUT when corrupt stale lock cannot be removed, got nil")
+		}
+		var appErr *apperr.AppError
+		if !errors.As(err, &appErr) || appErr.Code != apperr.CodeLockTimeout {
+			t.Fatalf("expected E_LOCK_TIMEOUT, got %v", err)
+		}
+		if appErr.ExitCode() != apperr.ExitLockTimeout {
+			t.Errorf("ExitCode = %d, want %d", appErr.ExitCode(), apperr.ExitLockTimeout)
+		}
+		if removeCalls == 0 {
+			t.Errorf("expected remove to be attempted at least once")
+		}
+	})
+}
+
+func TestTryReclaimStaleLockAbortsWhenContentChanges(t *testing.T) {
+	createdAt := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+	t.Run("valid JSON replaced before deletion", func(t *testing.T) {
+		staleRaw, err := json.Marshal(LockInfo{
+			PID:               11111,
+			CreatedAtUnixNano: createdAt.UnixNano(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		freshRaw, err := json.Marshal(LockInfo{
+			PID:               22222,
+			CreatedAtUnixNano: createdAt.Add(10 * time.Second).UnixNano(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		fc := clock.NewFakeClock(createdAt.Add(10 * time.Second))
+		reads := 0
+		removed := false
+		ops := lockOps{
+			readFile: func(string) ([]byte, error) {
+				reads++
+				if reads == 1 {
+					return staleRaw, nil
+				}
+				return freshRaw, nil
+			},
+			stat: os.Stat,
+			remove: func(string) error {
+				removed = true
+				return nil
+			},
+		}
+
+		if tryReclaimStaleLock("index.lock", fc, fc, ops) {
+			t.Fatal("expected tryReclaimStaleLock to return false when lock content changed")
+		}
+		if reads != 2 {
+			t.Errorf("reads = %d, want 2", reads)
+		}
+		if removed {
+			t.Error("expected remove not to be called when lock content changed")
+		}
+	})
+
+	t.Run("corrupt JSON replaced before deletion", func(t *testing.T) {
+		dir := t.TempDir()
+		lockPath := filepath.Join(dir, "index.lock")
+		if err := os.WriteFile(lockPath, []byte("{corrupt"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(lockPath, createdAt, createdAt); err != nil {
+			t.Fatal(err)
+		}
+
+		fc := clock.NewFakeClock(createdAt.Add(10 * time.Second))
+		reads := 0
+		removed := false
+		ops := lockOps{
+			readFile: func(string) ([]byte, error) {
+				reads++
+				if reads == 1 {
+					return []byte("{corrupt"), nil
+				}
+				return []byte(`{"pid":22222,"created_at_unix_nano":999}`), nil
+			},
+			stat: os.Stat,
+			remove: func(string) error {
+				removed = true
+				return nil
+			},
+		}
+
+		if tryReclaimStaleLock(lockPath, fc, fc, ops) {
+			t.Fatal("expected tryReclaimStaleLock to return false when corrupt lock content changed")
+		}
+		if reads != 2 {
+			t.Errorf("reads = %d, want 2", reads)
+		}
+		if removed {
+			t.Error("expected remove not to be called when corrupt lock content changed")
+		}
+	})
+}
+
 func writeLockJSON(t *testing.T, path string, info LockInfo) {
 	t.Helper()
 	data, err := json.Marshal(info)
