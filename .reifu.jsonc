@@ -1,0 +1,18 @@
+{
+  // Project settings managed by reifu (Single Source of Truth).
+  // Edit this file and run `reifu sync` to propagate changes to all agents.
+  "version": 1,
+  "project": {"name":"shiori","preset":"go-cli"},
+  "agents": {"targets":["claude","codex","gemini"],"create_missing":false,"gemini_context_file":"GEMINI.md"},
+  "links": {"mode":"auto","targets":[]},
+  "permissions": {
+    // Add project commands here or import additions with reifu sync --import.
+    "allow_commands": ["*"],
+    "deny_commands": ["reifu codex trust*","reifu trust*","reifu limits clear*","reifu gate approve*","reifu preset apply*","reifu update*","git push *","git push*","git reset --hard*","git clean*","git checkout -- *","git branch -D*","rm -rf *","Remove-Item*-Recurse*","rd /s*","rmdir /s*","del /s*"],
+    "deny_paths": [".env",".env.*","**/.env","**/.env.*"]
+  },
+  "sandbox": {"mode":"workspace-write","approval_policy":"never","network_access":true},
+  "hooks": {"verify_command":"reifu hook verify","verify_command_windows":"","verify_command_unix":""},
+  // Preset workflow: require_files / commands / verify_steps / gitignore.
+  "workflow": {"stack":"Go 1.23+（CLI）","linter":"gofmt -s -w . / go vet ./...","setup_note":"Step 1 または Phase 1 で `go mod init <module>` を実行して `go.mod` を作成します。","require_files":["go.mod"],"commands":[{"step":"Setup","run":"go mod download"},{"step":"Run","run":"go run ./cmd/shiori"},{"step":"Format","run":"gofmt -s -w ."},{"step":"Lint","run":"go vet ./..."},{"step":"Test","run":"go test ./..."},{"step":"Build","run":"go build ./..."}],"verify_steps":[["gofmt","-s","-w","."],["go","vet","./..."],["go","test","./..."]],"gitignore":["*.exe","*.test","*.out","coverage.out"],"step_timeout":"30m"}
+}
