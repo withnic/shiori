@@ -104,11 +104,19 @@ $results = New-Object System.Collections.Generic.List[object]
 
 Push-Location $resolvedRepo
 try {
-    foreach ($task in $tasks) {
+    for ($ti = 0; $ti -lt $tasks.Count; $ti++) {
+        $task = $tasks[$ti]
         $taskId = $task.id
         $taskPrompt = $task.prompt
 
-        foreach ($variantName in $Variants) {
+        # Rotate variant execution order per task to counterbalance prompt-cache order bias.
+        $orderedVariants = New-Object System.Collections.Generic.List[string]
+        $vCount = $Variants.Count
+        for ($vi = 0; $vi -lt $vCount; $vi++) {
+            $orderedVariants.Add($Variants[($vi + $ti) % $vCount])
+        }
+
+        foreach ($variantName in $orderedVariants) {
             $cfg = Get-VariantConfig -Name $variantName
             $cliArgs = New-Object System.Collections.Generic.List[string]
             $cliArgs.Add("-p")
