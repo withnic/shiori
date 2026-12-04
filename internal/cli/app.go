@@ -70,7 +70,11 @@ func Run(args []string, deps Deps) int {
 		err = runInit(subArgs, deps)
 	case "sync":
 		err = runSync(subArgs, deps)
-	case "find", "slice", "grep", "doctor":
+	case "find":
+		err = runFind(subArgs, deps)
+	case "slice":
+		err = runSlice(subArgs, deps)
+	case "grep", "doctor":
 		err = runStub(first, subArgs, deps)
 	default:
 		err = apperr.InvalidArgs("unknown subcommand: " + first)

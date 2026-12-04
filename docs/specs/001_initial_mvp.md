@@ -34,12 +34,12 @@
 - [x] `shiori init --with-agent-rules` が既存 `AGENTS.md` を変更せず、未存在時のみ作成する。フック連携ガイドのコマンド例が常に終了コード `0` で終わる
 - [x] `shiori sync [--full | --staged]` が 2 段階変更判定（mtime+size → SHA-256 先頭 16 文字、racy 判定あり）と Double-Checked Locking（ロック後の再読込と再判定）・アトミック保存（`index.tsv` → `manifest.json` の順）を行い、変更 0 件時はロック取得もディスク書き込みも行わない
 - [x] `shiori sync --staged` がリネーム元の削除と非 ASCII パスを取りこぼさない（`--no-renames -z`）
-- [ ] 未初期化での `sync` / `find` が `.shiori/` を作らずに `E_NOT_FOUND` を返し、インデックス破損時は `sync` が全再構築する
+- [x] 未初期化での `sync` / `find` が `.shiori/` を作らずに `E_NOT_FOUND` を返し、インデックス破損時は `sync` が全再構築する
 
 ## 4. 検索・切り出し・診断コマンド（`find` / `slice` / `grep` / `doctor`）
-- [ ] `shiori find <query> [--lang] [--kind] [--path] [--limit] [--no-sync]` が Lazy Sync 実行後に 4 カラム TSV を返し、0 件時ヒント（終了コード `0`）・上限超過時ヒント（いずれも標準エラー）・`re:` 正規表現モード・`--lang`/`--kind` の不正値拒否・`--path` のパス境界前方一致に対応する
-- [ ] `find` の Lazy Sync がロック待ちタイムアウトした場合、警告を出して既存インデックスで検索を続ける
-- [ ] `shiori slice <file> <start>-<end> | all [--context N] [--force]` が境界クランプ・`<= 80L` の `all` 許可・`250` 行上限ガード（`E_SLICE_TOO_LARGE` / 終了コード `3`）・1 行 `300` 文字切り詰めに対応し、パスをリポジトリルート基準で解決する
+- [x] `shiori find <query> [--lang] [--kind] [--path] [--limit] [--no-sync]` が Lazy Sync 実行後に 4 カラム TSV を返し、0 件時ヒント（終了コード `0`）・上限超過時ヒント（いずれも標準エラー）・`re:` 正規表現モード・`--lang`/`--kind` の不正値拒否・`--path` のパス境界前方一致に対応する
+- [x] `find` の Lazy Sync がロック待ちタイムアウトした場合、警告を出して既存インデックスで検索を続ける
+- [x] `shiori slice <file> <start>-<end> | all [--context N] [--force]` が境界クランプ・`<= 80L` の `all` 許可・`250` 行上限ガード（`E_SLICE_TOO_LARGE` / 終了コード `3`）・1 行 `300` 文字切り詰めに対応し、パスをリポジトリルート基準で解決する
 - [ ] `shiori grep <pattern> [path] [--limit 50] [--max-cols 200]` が `.gitignore`・ノイズ・異常ファイル・`.env` / `.env.*` を除外し、シンボリックリンクを辿らず、件数・行長キャップ付きで検索結果を返す
 - [ ] `shiori doctor` がリポジトリルート・Git・フック・`.shiori/` 整合性・ロック残留・未同期件数を診断し、02 §4.2 の判定表どおりの終了コードを返す（ディスクへ書き込まない）
 
