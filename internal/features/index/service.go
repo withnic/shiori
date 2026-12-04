@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"time"
 
@@ -385,7 +384,7 @@ func (s *SyncService) evaluatePlan(
 		}
 
 		// Need file content for Step 2 (binary/minified) and Steps 4-5 (hash/parse).
-		cf, err := s.readAndClassify(st.RelPath, st.SizeBytes, cache)
+		cf, err := s.readAndClassify(st.RelPath, cache)
 		if err != nil {
 			return evaluatedPlan{}, err
 		}
@@ -440,7 +439,7 @@ func (s *SyncService) evaluatePlan(
 	return result, nil
 }
 
-func (s *SyncService) readAndClassify(relPath string, sizeBytes int64, cache map[string]*cachedFile) (*cachedFile, error) {
+func (s *SyncService) readAndClassify(relPath string, cache map[string]*cachedFile) (*cachedFile, error) {
 	if cf, ok := cache[relPath]; ok {
 		return cf, nil
 	}
@@ -454,11 +453,7 @@ func (s *SyncService) readAndClassify(relPath string, sizeBytes int64, cache map
 		return nil, err
 	}
 
-	actualSize := int64(len(data))
-	if sizeBytes > 0 && actualSize == 0 {
-		actualSize = 0
-	}
-	if ignore.IsAbnormalFile(actualSize, data) {
+	if ignore.IsAbnormalFile(int64(len(data)), data) {
 		cf := &cachedFile{abnormal: true}
 		cache[relPath] = cf
 		return cf, nil
@@ -572,19 +567,13 @@ func sha256Prefix16(data []byte) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func buildStagedSet(rawPaths []string) map[string]struct{} {
-	set := make(map[string]struct{}, len(rawPaths))
-	for _, raw := range rawPaths {
-		if strings.ContainsAny(raw, "\t\r\n") {
+func buildStagedSet(stagedPaths []string) map[string]struct{} {
+	set := make(map[string]struct{}, len(stagedPaths))
+	for _, p := range stagedPaths {
+		if p == "" || strings.ContainsAny(p, "\t\r\n") {
 			continue
 		}
-		clean := path.Clean(strings.ReplaceAll(raw, `\`, "/"))
-		clean = strings.TrimPrefix(clean, "./")
-		clean = strings.TrimPrefix(clean, "/")
-		if clean == "" || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-			continue
-		}
-		set[clean] = struct{}{}
+		set[p] = struct{}{}
 	}
 	return set
 }

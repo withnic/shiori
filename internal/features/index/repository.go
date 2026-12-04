@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"shiori/internal/shared/apperr"
 	"shiori/internal/shared/clock"
@@ -30,6 +31,7 @@ type FSRepository struct {
 	git      *gitclient.Client
 	clock    clock.Clock
 	sleeper  clock.Sleeper
+	lstat    func(string) (os.FileInfo, error)
 }
 
 // NewFSRepository constructs an FSRepository rooted at repoRoot.
@@ -48,6 +50,7 @@ func NewFSRepository(repoRoot string, gc *gitclient.Client, clk clock.Clock, sle
 		git:      gc,
 		clock:    clk,
 		sleeper:  sleeper,
+		lstat:    os.Lstat,
 	}
 }
 
@@ -142,10 +145,13 @@ func (r *FSRepository) ScanFiles(ctx context.Context) ([]FileStat, error) {
 
 		info, infoErr := d.Info()
 		if infoErr != nil {
+			// Skip only if the file disappeared concurrently during walk;
+			// propagate other stat errors so Core does not silently drop
+			// an unreadable file from the index as deleted.
 			if errors.Is(infoErr, os.ErrNotExist) {
 				return nil
 			}
-			return nil
+			return apperr.IOFailure("stat "+relPosix, infoErr)
 		}
 		if !info.Mode().IsRegular() {
 			return nil
@@ -178,7 +184,7 @@ func (r *FSRepository) StagedPaths(ctx context.Context) ([]string, bool, error) 
 		}
 		return nil, false, apperr.IOFailure("list staged git paths", err)
 	}
-	return paths, true, nil
+	return normalizeStagedPaths(paths), true, nil
 }
 
 // InspectFiles inspects specific POSIX relative paths without following symlinks,
@@ -221,7 +227,10 @@ func (r *FSRepository) InspectFiles(ctx context.Context, relPaths []string) ([]F
 			continue
 		}
 
-		info, ok := r.lstatNoSymlinkPath(relPosix)
+		info, ok, lstatErr := r.lstatNoSymlinkPath(relPosix)
+		if lstatErr != nil {
+			return nil, lstatErr
+		}
 		if !ok || !info.Mode().IsRegular() {
 			continue
 		}
@@ -236,23 +245,36 @@ func (r *FSRepository) InspectFiles(ctx context.Context, relPaths []string) ([]F
 }
 
 // lstatNoSymlinkPath verifies that no component along relPosix is a symlink and
-// returns the FileInfo of the target file.
-func (r *FSRepository) lstatNoSymlinkPath(relPosix string) (os.FileInfo, bool) {
+// returns the FileInfo of the target file. Non-existent paths, symlinks, and
+// paths whose intermediate component is not a directory are skipped (ok=false, err=nil);
+// all other Lstat errors are returned as E_IO_FAILURE so callers do not silently
+// treat unreadable files as deleted.
+func (r *FSRepository) lstatNoSymlinkPath(relPosix string) (os.FileInfo, bool, error) {
+	lstatFn := r.lstat
+	if lstatFn == nil {
+		lstatFn = os.Lstat
+	}
 	segs := strings.Split(relPosix, "/")
 	cur := r.repoRoot
 	var info os.FileInfo
-	for _, seg := range segs {
+	for i, seg := range segs {
 		cur = filepath.Join(cur, seg)
-		fi, err := os.Lstat(cur)
+		fi, err := lstatFn(cur)
 		if err != nil {
-			return nil, false
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+				return nil, false, nil
+			}
+			return nil, false, apperr.IOFailure("lstat "+relPosix, err)
 		}
 		if fi.Mode()&os.ModeSymlink != 0 {
-			return nil, false
+			return nil, false, nil
+		}
+		if i < len(segs)-1 && !fi.IsDir() {
+			return nil, false, nil
 		}
 		info = fi
 	}
-	return info, info != nil
+	return info, info != nil, nil
 }
 
 // ReadFile reads the full contents of a repository-relative POSIX path.
@@ -308,6 +330,26 @@ func isSupportedExtension(relPosix string) bool {
 	ext := strings.ToLower(path.Ext(relPosix))
 	_, ok := defaultExtToLang[ext]
 	return ok
+}
+
+func normalizeStagedPaths(paths []string) []string {
+	normalized := make([]string, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
+	for _, raw := range paths {
+		if strings.ContainsAny(raw, "\t\r\n") {
+			continue
+		}
+		norm := normalizeRepoRel(raw)
+		if norm == "" {
+			continue
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		normalized = append(normalized, norm)
+	}
+	return normalized
 }
 
 func normalizeRepoRel(raw string) string {
