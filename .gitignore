@@ -21,3 +21,4 @@ BLOCKED_REPORT.md
 *.out
 coverage.out
 
+.shiori/
