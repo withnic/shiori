@@ -9,6 +9,8 @@ const (
 	MinLimit = 1
 	// MaxLimit is the maximum allowed --limit value.
 	MaxLimit = 100
+	// MaxRead is the maximum allowed --read value for inline code expansion.
+	MaxRead = 10
 
 	// StaleLockWarning is emitted when Lazy Sync times out waiting for the index lock.
 	StaleLockWarning = "shiori: index is locked by another process; showing possibly stale results"
@@ -16,20 +18,22 @@ const (
 
 // FindOptions configures a symbol index search.
 type FindOptions struct {
-	Query      string
-	Langs      []string
-	Kinds      []string
-	PathPrefix string
-	Limit      int
-	NoSync     bool
+	Query        string
+	Langs        []string
+	Kinds        []string
+	PathPrefix   string
+	Limit        int
+	NoSync       bool
+	IncludeTests bool
 }
 
 // FindResult holds the matched symbol entries and metadata from a search.
 type FindResult struct {
-	Entries      []index.SymbolEntry
-	TotalMatches int
-	Truncated    bool
-	Warnings     []string
+	Entries       []index.SymbolEntry
+	TotalMatches  int
+	ExcludedTests int
+	Truncated     bool
+	Warnings      []string
 }
 
 // ValidKinds lists all recognized symbol kinds across Go, TypeScript/JavaScript, and Rust.

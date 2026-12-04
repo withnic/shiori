@@ -27,13 +27,55 @@ func runSlice(args []string, deps Deps) error {
 		}
 		return err
 	}
-	if len(positional) != 2 {
-		return apperr.InvalidArgs("slice requires exactly 2 positional arguments: <file> <start>-<end>|all")
+	if len(positional) == 0 {
+		return apperr.InvalidArgs("slice requires <file> <start>-<end>|all or one or more <file>:<start>-<end>|all specs")
 	}
 
-	all, startLine, endLine, err := slice.ParseRange(positional[1])
-	if err != nil {
-		return err
+	type sliceTarget struct {
+		file      string
+		all       bool
+		startLine int
+		endLine   int
+	}
+
+	var targets []sliceTarget
+	batchMode := false
+
+	// Classic two-argument form: shiori slice <file> <start>-<end>|all
+	if len(positional) == 2 {
+		if all, startLine, endLine, rangeErr := slice.ParseRange(positional[1]); rangeErr == nil {
+			if _, _, _, _, specErr := slice.ParseSpec(positional[0]); specErr != nil {
+				targets = append(targets, sliceTarget{
+					file:      positional[0],
+					all:       all,
+					startLine: startLine,
+					endLine:   endLine,
+				})
+			}
+		}
+	}
+
+	// Batch form: shiori slice <file>:<range> [<file2>:<range2> ...]
+	if len(targets) == 0 {
+		batchMode = true
+		for _, arg := range positional {
+			file, all, startLine, endLine, specErr := slice.ParseSpec(arg)
+			if specErr != nil {
+				if len(positional) == 2 {
+					// Preserve clear range error message when user tried classic 2-arg form.
+					if _, _, _, rangeErr := slice.ParseRange(positional[1]); rangeErr != nil {
+						return rangeErr
+					}
+				}
+				return specErr
+			}
+			targets = append(targets, sliceTarget{
+				file:      file,
+				all:       all,
+				startLine: startLine,
+				endLine:   endLine,
+			})
+		}
 	}
 
 	gc := gitclient.New()
@@ -45,28 +87,42 @@ func runSlice(args []string, deps Deps) error {
 	repo := slice.NewFSRepository(repoRoot)
 	svc := slice.NewService(repo)
 
-	res, err := svc.Slice(slice.SliceRequest{
-		File:      positional[0],
-		All:       all,
-		StartLine: startLine,
-		EndLine:   endLine,
-		Context:   *contextLines,
-		Force:     *force,
-	})
-	if err != nil {
-		return err
-	}
+	for i, t := range targets {
+		res, err := svc.Slice(slice.SliceRequest{
+			File:      t.file,
+			All:       t.all,
+			StartLine: t.startLine,
+			EndLine:   t.endLine,
+			Context:   *contextLines,
+			Force:     *force,
+		})
+		if err != nil {
+			return err
+		}
 
-	for _, line := range res.Lines {
-		fmt.Fprintf(deps.Stdout, "%d: %s\n", line.LineNum, line.Content)
+		if batchMode {
+			if i > 0 {
+				fmt.Fprintln(deps.Stdout)
+			}
+			if len(res.Lines) > 0 {
+				fmt.Fprintf(deps.Stdout, "=== %s:%d-%d (%dL) ===\n",
+					res.RelPath, res.Lines[0].LineNum, res.Lines[len(res.Lines)-1].LineNum, res.TotalLines)
+			} else {
+				fmt.Fprintf(deps.Stdout, "=== %s (%dL) ===\n", res.RelPath, res.TotalLines)
+			}
+		}
+		for _, line := range res.Lines {
+			fmt.Fprintf(deps.Stdout, "%d: %s\n", line.LineNum, line.Content)
+		}
 	}
 	return nil
 }
 
 func printSliceUsage(w io.Writer) {
 	fmt.Fprint(w, `Usage: shiori slice <file> <start>-<end>|all [--context N] [--force]
+       shiori slice <file>:<start>-<end>|all [...] [--context N] [--force]
 
-Extract a line range from a repository file with line numbers.
+Extract one or more line ranges from repository files with line numbers.
 Paths are resolved relative to the repository root.
 
 Options:

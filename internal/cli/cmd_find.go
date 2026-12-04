@@ -10,6 +10,7 @@ import (
 
 	"shiori/internal/features/find"
 	"shiori/internal/features/index"
+	"shiori/internal/features/slice"
 	"shiori/internal/shared/apperr"
 	"shiori/internal/shared/gitclient"
 	"shiori/internal/shared/pathutil"
@@ -47,6 +48,8 @@ func runFind(args []string, deps Deps) error {
 	pathPrefix := fs.String("path", "", "repository-relative path prefix")
 	limit := fs.Int("limit", find.DefaultLimit, "maximum number of results (1-100)")
 	noSync := fs.Bool("no-sync", false, "skip lazy sync before searching")
+	includeTests := fs.Bool("include-tests", false, "include test files in results")
+	readCount := fs.Int("read", 0, "inline-expand code for top N matched symbols (0-10)")
 
 	positional, err := ParseInterspersed(fs, args, deps.Stderr)
 	if err != nil {
@@ -59,6 +62,9 @@ func runFind(args []string, deps Deps) error {
 	if len(positional) == 0 {
 		return apperr.InvalidArgs("find requires a query argument")
 	}
+	if *readCount < 0 || *readCount > find.MaxRead {
+		return apperr.InvalidArgs(fmt.Sprintf("--read must be between 0 and %d, got %d", find.MaxRead, *readCount))
+	}
 
 	visited := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) {
@@ -67,12 +73,13 @@ func runFind(args []string, deps Deps) error {
 
 	query := strings.Join(positional, " ")
 	opts := find.FindOptions{
-		Query:      query,
-		Langs:      splitCSVFlag(*langCSV, visited["lang"]),
-		Kinds:      splitCSVFlag(*kindCSV, visited["kind"]),
-		PathPrefix: *pathPrefix,
-		Limit:      *limit,
-		NoSync:     *noSync,
+		Query:        query,
+		Langs:        splitCSVFlag(*langCSV, visited["lang"]),
+		Kinds:        splitCSVFlag(*kindCSV, visited["kind"]),
+		PathPrefix:   *pathPrefix,
+		Limit:        *limit,
+		NoSync:       *noSync,
+		IncludeTests: *includeTests,
 	}
 
 	gc := gitclient.New()
@@ -95,7 +102,11 @@ func runFind(args []string, deps Deps) error {
 	}
 
 	if res.TotalMatches == 0 {
-		fmt.Fprintf(deps.Stderr, "shiori: 0 matches for \"%s\". Try broader keywords or 'shiori grep %s'.\n", query, query)
+		if res.ExcludedTests > 0 {
+			fmt.Fprintf(deps.Stderr, "shiori: 0 matches for \"%s\" (%d test matches hidden; pass --include-tests to include tests).\n", query, res.ExcludedTests)
+		} else {
+			fmt.Fprintf(deps.Stderr, "shiori: 0 matches for \"%s\". Try broader keywords or 'shiori grep %s'.\n", query, query)
+		}
 		return nil
 	}
 
@@ -106,6 +117,28 @@ func runFind(args []string, deps Deps) error {
 	if res.Truncated {
 		fmt.Fprintf(deps.Stderr, "... (truncated: showing %d of %d matches. Narrow with --path, --lang, or --kind)\n",
 			len(res.Entries), res.TotalMatches)
+	}
+
+	if *readCount > 0 {
+		sliceSvc := slice.NewService(slice.NewFSRepository(repoRoot))
+		n := min(*readCount, len(res.Entries))
+		for i := 0; i < n; i++ {
+			e := res.Entries[i]
+			fmt.Fprintln(deps.Stdout)
+			fmt.Fprintf(deps.Stdout, "=== %s:%d-%d (%dL) ===\n", e.RelPath, e.StartLine, e.EndLine, e.TotalLines)
+			sr, sliceErr := sliceSvc.Slice(slice.SliceRequest{
+				File:      e.RelPath,
+				StartLine: e.StartLine,
+				EndLine:   e.EndLine,
+			})
+			if sliceErr != nil {
+				fmt.Fprintf(deps.Stdout, "(skipped: %v)\n", sliceErr)
+				continue
+			}
+			for _, line := range sr.Lines {
+				fmt.Fprintf(deps.Stdout, "%d: %s\n", line.LineNum, line.Content)
+			}
+		}
 	}
 	return nil
 }
@@ -121,9 +154,10 @@ func splitCSVFlag(raw string, wasSet bool) []string {
 }
 
 func printFindUsage(w io.Writer) {
-	fmt.Fprint(w, `Usage: shiori find <query...> [--lang <csv>] [--kind <csv>] [--path <prefix>] [--limit 30] [--no-sync]
+	fmt.Fprint(w, `Usage: shiori find <query...> [--lang <csv>] [--kind <csv>] [--path <prefix>] [--limit 30] [--read N] [--include-tests] [--no-sync]
 
 Search symbols in the coordinate index (.shiori/index.tsv).
+Test files are excluded by default; pass --include-tests to include them.
 Runs Lazy Sync before searching unless --no-sync is specified.
 
 Options:
@@ -131,6 +165,8 @@ Options:
   --kind <csv>      Filter by symbol kind (func, method, struct, ...)
   --path <prefix>   Filter by repository-relative path prefix
   --limit <int>     Maximum number of results to display (1-100, default 30)
+  --read <int>      Inline-expand code for top N matched symbols (0-10, default 0)
+  --include-tests   Include test files (*_test.go, *.test.ts, etc.) in results
   --no-sync         Skip lazy sync and search the existing index directly
   -h, --help        Show this help message
 `)

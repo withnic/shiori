@@ -64,22 +64,25 @@ function Get-VariantConfig {
         "baseline" {
             return @{
                 Name            = "baseline"
+                AllowedTools    = @("Read", "Grep", "Glob", "Bash(git *)", "Bash(rg *)", "Bash(grep *)", "Bash(ls *)")
                 DisallowedTools = @("Bash(shiori*)", "Edit", "Write")
-                AppendPrompt    = "BENCHMARK OVERRIDE (BASELINE): Do NOT use the shiori CLI command or read .shiori/index.tsv. Ignore any shiori usage instructions in CLAUDE.md or CORE.md for this benchmark run. Use standard tools (Grep, Glob, Read, Bash) only. Do not modify any files."
+                AppendPrompt    = "BENCHMARK MODE (BASELINE): Do NOT use the shiori CLI command or read .shiori/index.tsv. Use standard tools (Grep, Glob, Read) to investigate the repository and answer concisely. Do not modify any files."
             }
         }
         "shiori_soft" {
             return @{
                 Name            = "shiori_soft"
+                AllowedTools    = @("Read", "Grep", "Glob", "Bash(shiori *)", "Bash(git *)")
                 DisallowedTools = @("Edit", "Write")
-                AppendPrompt    = "BENCHMARK MODE (SHIORI SOFT): Prefer shiori find <query> to get coordinates, shiori slice <file> <start>-<end> to read only needed ranges (<=80L allows 'all'), and shiori grep <pattern> for text search. Never read .shiori/index.tsv directly. Do not modify any files."
+                AppendPrompt    = "BENCHMARK MODE (SHIORI SOFT): Prefer shiori find <query> --read 3 to get coordinates AND inline code of top matches in a single turn (tests are excluded by default; add --include-tests if needed). When reading multiple ranges, use batch shiori slice file1:10-40 file2:50-90 in one command instead of separate calls. Use shiori grep <pattern> for non-symbol text search. Never read .shiori/index.tsv directly. Do not modify any files."
             }
         }
         "shiori_strict" {
             return @{
                 Name            = "shiori_strict"
+                AllowedTools    = @("Read", "Bash(shiori *)")
                 DisallowedTools = @("Grep", "Glob", "Bash(rg*)", "Edit", "Write")
-                AppendPrompt    = "BENCHMARK MODE (SHIORI STRICT): Built-in Grep/Glob and rg are disabled. Always start with shiori find <query>, then read exact ranges with shiori slice <file> <start>-<end> (<=80L allows 'all'), and use shiori grep <pattern> for text search. Never read .shiori/index.tsv directly. Do not modify any files."
+                AppendPrompt    = "BENCHMARK MODE (SHIORI STRICT): Built-in Grep/Glob and rg are disabled. Always start with shiori find <query> --read 3 to locate symbols AND read top matches in 1 turn (tests are excluded by default; add --include-tests if needed). To read additional ranges, batch them in ONE command: shiori slice file1:10-40 file2:50-90 (<=80L allows :all). Use shiori grep <pattern> for non-symbol text search. Never read .shiori/index.tsv directly. Do not modify any files."
             }
         }
         default {
@@ -120,6 +123,7 @@ try {
             $cfg = Get-VariantConfig -Name $variantName
             $cliArgs = New-Object System.Collections.Generic.List[string]
             $cliArgs.Add("-p")
+            $cliArgs.Add("--safe-mode")
             $cliArgs.Add("--output-format")
             $cliArgs.Add("json")
             $cliArgs.Add("--no-session-persistence")
@@ -129,23 +133,26 @@ try {
                 $cliArgs.Add("--model")
                 $cliArgs.Add($Model)
             }
+            if ($cfg.AllowedTools.Count -gt 0) {
+                $cliArgs.Add("--allowedTools")
+                $cliArgs.Add(($cfg.AllowedTools -join ","))
+            }
             if ($cfg.DisallowedTools.Count -gt 0) {
                 $cliArgs.Add("--disallowedTools")
                 $cliArgs.Add(($cfg.DisallowedTools -join ","))
             }
             $cliArgs.Add("--append-system-prompt")
             $cliArgs.Add($cfg.AppendPrompt)
-            $cliArgs.Add($taskPrompt)
 
             Write-Host ("[{0}] running {1} / {2} ..." -f (Get-Date -Format "HH:mm:ss"), $taskId, $variantName)
 
             if ($DryRun) {
-                Write-Host ("  DRY-RUN: claude {0}" -f (($cliArgs | Select-Object -First 10) -join " "))
+                Write-Host ("  DRY-RUN: <prompt> | claude {0}" -f (($cliArgs | Select-Object -First 12) -join " "))
                 continue
             }
 
             $sw = [System.Diagnostics.Stopwatch]::StartNew()
-            $rawLines = & claude @cliArgs 2>&1
+            $rawLines = $taskPrompt | & claude @cliArgs 2>&1
             $exitCode = $LASTEXITCODE
             $sw.Stop()
 

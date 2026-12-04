@@ -48,6 +48,21 @@ func ParseRange(spec string) (all bool, start int, end int, err error) {
 	return false, s, e, nil
 }
 
+// ParseSpec parses a batch slice specification of the form "<file>:<start>-<end>"
+// or "<file>:all", splitting on the last colon so paths containing colons still work.
+func ParseSpec(spec string) (file string, all bool, start int, end int, err error) {
+	idx := strings.LastIndex(spec, ":")
+	if idx <= 0 || idx == len(spec)-1 {
+		return "", false, 0, 0, apperr.InvalidArgs(fmt.Sprintf("invalid slice spec %q: expected <file>:<start>-<end> or <file>:all", spec))
+	}
+	file = spec[:idx]
+	all, start, end, err = ParseRange(spec[idx+1:])
+	if err != nil {
+		return "", false, 0, 0, err
+	}
+	return file, all, start, end, nil
+}
+
 func isASCIIUnsignedInt(s string) bool {
 	if s == "" {
 		return false

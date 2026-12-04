@@ -349,3 +349,85 @@ func TestFindNoSyncAndLockTimeoutFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestFindTestExclusionAndSignatureRanking(t *testing.T) {
+	entries := []index.SymbolEntry{
+		{
+			RelPath:    "internal/sync/helper.go",
+			StartLine:  10,
+			EndLine:    20,
+			TotalLines: 100,
+			Lang:       index.LangGo,
+			Kind:       "func",
+			Signature:  "func helper()",
+		},
+		{
+			RelPath:    "internal/sync/service_test.go",
+			StartLine:  1,
+			EndLine:    15,
+			TotalLines: 50,
+			Lang:       index.LangGo,
+			Kind:       "func",
+			Signature:  "func TestSync(t *testing.T)",
+		},
+		{
+			RelPath:    "internal/sync/service.go",
+			StartLine:  30,
+			EndLine:    80,
+			TotalLines: 120,
+			Lang:       index.LangGo,
+			Kind:       "method",
+			Signature:  "func (s *Service) Sync() error",
+		},
+		{
+			RelPath:    "src/sync.test.ts",
+			StartLine:  5,
+			EndLine:    12,
+			TotalLines: 40,
+			Lang:       index.LangTypeScript,
+			Kind:       "function",
+			Signature:  "function syncTest()",
+		},
+	}
+
+	svc := NewService(&mockIndexSource{entries: entries})
+
+	t.Run("default excludes test files and ranks signature match before path-only match", func(t *testing.T) {
+		res, err := svc.Find(context.Background(), FindOptions{
+			Query: "Sync",
+			Limit: DefaultLimit,
+		})
+		if err != nil {
+			t.Fatalf("Find failed: %v", err)
+		}
+		if res.ExcludedTests != 2 {
+			t.Fatalf("ExcludedTests = %d, want 2", res.ExcludedTests)
+		}
+		if res.TotalMatches != 2 || len(res.Entries) != 2 {
+			t.Fatalf("got %d matches, want 2", res.TotalMatches)
+		}
+		if res.Entries[0].RelPath != "internal/sync/service.go" {
+			t.Errorf("first entry = %s, want signature match internal/sync/service.go", res.Entries[0].RelPath)
+		}
+		if res.Entries[1].RelPath != "internal/sync/helper.go" {
+			t.Errorf("second entry = %s, want path match internal/sync/helper.go", res.Entries[1].RelPath)
+		}
+	})
+
+	t.Run("IncludeTests=true returns test files too", func(t *testing.T) {
+		res, err := svc.Find(context.Background(), FindOptions{
+			Query:        "Sync",
+			Limit:        DefaultLimit,
+			IncludeTests: true,
+		})
+		if err != nil {
+			t.Fatalf("Find failed: %v", err)
+		}
+		if res.ExcludedTests != 0 {
+			t.Errorf("ExcludedTests = %d, want 0", res.ExcludedTests)
+		}
+		if res.TotalMatches != 4 {
+			t.Errorf("TotalMatches = %d, want 4", res.TotalMatches)
+		}
+	})
+}

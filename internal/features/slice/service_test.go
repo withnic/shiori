@@ -284,3 +284,22 @@ func TestFSRepositoryEdgeCases(t *testing.T) {
 		assertAppErrorCode(t, err, apperr.CodeNotFound)
 	})
 }
+
+func TestParseSpec(t *testing.T) {
+	file, all, start, end, err := ParseSpec("internal/runner/gate.go:97-130")
+	if err != nil || file != "internal/runner/gate.go" || all || start != 97 || end != 130 {
+		t.Fatalf("got (%q, %v, %d, %d, %v)", file, all, start, end, err)
+	}
+
+	file, all, start, end, err = ParseSpec("small.go:all")
+	if err != nil || file != "small.go" || !all || start != 0 || end != 0 {
+		t.Fatalf("got (%q, %v, %d, %d, %v)", file, all, start, end, err)
+	}
+
+	if _, _, _, _, err := ParseSpec("no_colon"); err == nil {
+		t.Errorf("expected error for spec without colon")
+	}
+	if _, _, _, _, err := ParseSpec("file.go:30-10"); err == nil {
+		t.Errorf("expected error for inverted range")
+	}
+}

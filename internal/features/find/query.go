@@ -61,3 +61,18 @@ func (m *QueryMatcher) Match(entry index.SymbolEntry) bool {
 	}
 	return true
 }
+
+// MatchesSignature reports whether the compiled query matches entry.Signature
+// directly, used to rank direct symbol-name/signature hits ahead of path-only hits.
+func (m *QueryMatcher) MatchesSignature(entry index.SymbolEntry) bool {
+	if m.isRegex {
+		return m.re.MatchString(entry.Signature)
+	}
+	lower := strings.ToLower(entry.Signature)
+	for _, term := range m.terms {
+		if !strings.Contains(lower, term) {
+			return false
+		}
+	}
+	return true
+}
