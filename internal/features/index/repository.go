@@ -19,10 +19,13 @@ import (
 )
 
 const (
-	shioriDirName    = ".shiori"
-	indexFileName    = "index.tsv"
-	manifestFileName = "manifest.json"
-	lockFileName     = "index.lock"
+	shioriDirName     = ".shiori"
+	indexFileName     = "index.tsv"
+	manifestFileName  = "manifest.json"
+	lockFileName      = "index.lock"
+	gitignoreFileName = ".gitignore"
+	preCommitHookName = "pre-commit"
+	agentRulesName    = "AGENTS.md"
 )
 
 // FSRepository implements Repository against the local filesystem and Git CLI.
@@ -324,6 +327,111 @@ func (r *FSRepository) WriteManifest(data []byte) error {
 // AcquireLock acquires .shiori/index.lock using the injected Clock and Sleeper.
 func (r *FSRepository) AcquireLock() (LockHandle, error) {
 	return osfs.AcquireLock(r.lockPath(), r.clock, r.sleeper)
+}
+
+// EnsureShioriDir creates .shiori/ in the repository root if it does not exist.
+func (r *FSRepository) EnsureShioriDir() error {
+	if err := os.MkdirAll(r.shioriDir(), 0o755); err != nil {
+		return apperr.IOFailure("create "+r.shioriDir(), err)
+	}
+	return nil
+}
+
+// ReadGitignore reads the root .gitignore file if it exists.
+func (r *FSRepository) ReadGitignore() ([]byte, bool, error) {
+	return readOptionalFile(filepath.Join(r.repoRoot, gitignoreFileName))
+}
+
+// WriteGitignore atomically writes the root .gitignore file.
+func (r *FSRepository) WriteGitignore(data []byte) error {
+	return osfs.WriteFileAtomic(filepath.Join(r.repoRoot, gitignoreFileName), data, r.sleeper)
+}
+
+// GitHooksStatus checks whether the repository is a Git work tree and returns
+// any configured core.hooksPath value.
+func (r *FSRepository) GitHooksStatus(ctx context.Context) (bool, string, error) {
+	if err := ctx.Err(); err != nil {
+		return false, "", err
+	}
+	if _, err := r.git.HooksPath(r.repoRoot); err != nil {
+		if gitclient.IsNotGit(err) {
+			return false, "", nil
+		}
+		return false, "", apperr.IOFailure("resolve git hooks path", err)
+	}
+	configured, err := r.git.ConfiguredHooksPath(r.repoRoot)
+	if err != nil {
+		if gitclient.IsNotGit(err) {
+			return false, "", nil
+		}
+		return false, "", apperr.IOFailure("read git core.hooksPath", err)
+	}
+	return true, configured, nil
+}
+
+// ReadPreCommitHook reads the pre-commit hook file from the Git hooks directory.
+func (r *FSRepository) ReadPreCommitHook(ctx context.Context) ([]byte, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	hooksDir, err := r.git.HooksPath(r.repoRoot)
+	if err != nil {
+		return nil, false, apperr.IOFailure("resolve git hooks path", err)
+	}
+	return readOptionalFile(filepath.Join(hooksDir, preCommitHookName))
+}
+
+// WritePreCommitHook writes the pre-commit hook file in the Git hooks directory.
+// Newly created hooks are assigned mode 0755; existing hooks preserve their mode.
+func (r *FSRepository) WritePreCommitHook(ctx context.Context, data []byte, createNew bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	hooksDir, err := r.git.HooksPath(r.repoRoot)
+	if err != nil {
+		return apperr.IOFailure("resolve git hooks path", err)
+	}
+	if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+		return apperr.IOFailure("create hooks directory "+hooksDir, err)
+	}
+	hookPath := filepath.Join(hooksDir, preCommitHookName)
+	perm := fs.FileMode(0o755)
+	if !createNew {
+		if info, statErr := os.Stat(hookPath); statErr == nil {
+			perm = info.Mode().Perm()
+		}
+	}
+	if err := os.WriteFile(hookPath, data, perm); err != nil {
+		return apperr.IOFailure("write "+hookPath, err)
+	}
+	if createNew {
+		if err := os.Chmod(hookPath, 0o755); err != nil {
+			return apperr.IOFailure("chmod "+hookPath, err)
+		}
+	}
+	return nil
+}
+
+// CreateAgentRulesIfNotExist creates AGENTS.md exclusively using O_CREATE|O_EXCL.
+// If AGENTS.md already exists, it is left untouched and created is false.
+func (r *FSRepository) CreateAgentRulesIfNotExist(data []byte) (bool, error) {
+	p := filepath.Join(r.repoRoot, agentRulesName)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, apperr.IOFailure("create "+p, err)
+	}
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return false, apperr.IOFailure("write "+p, writeErr)
+	}
+	if closeErr != nil {
+		return false, apperr.IOFailure("close "+p, closeErr)
+	}
+	return true, nil
 }
 
 func isSupportedExtension(relPosix string) bool {

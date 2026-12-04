@@ -108,6 +108,12 @@ func (p SyncPlan) HasChanges() bool {
 	return p.Rebuilt || p.Added > 0 || p.Updated > 0 || p.Removed > 0 || p.MtimeUpdated > 0
 }
 
+const (
+	HookStatusInstalled = "installed"
+	HookStatusUpdated   = "updated"
+	HookStatusSkipped   = "skipped"
+)
+
 // InitOptions configures a repository initialization run.
 type InitOptions struct {
 	WithAgentRules bool
@@ -120,8 +126,11 @@ type InitReport struct {
 	GitignoreUpdated  bool
 	HookStatus        string
 	HookMessage       string
+	HookManualNotice  string
 	AgentRulesCreated bool
 	AgentRulesExisted bool
+	AgentRulesSnippet string
+	HookGuide         string
 }
 
 // NormalizeSignature collapses all whitespace runs (including newlines, CR, tabs)

@@ -587,3 +587,299 @@ func isNotFound(err error) bool {
 	var ae *apperr.AppError
 	return errors.As(err, &ae) && ae.Code == apperr.CodeNotFound
 }
+
+const (
+	// HookMarkerStart marks the beginning of the shiori-managed block in pre-commit.
+	HookMarkerStart = "# >>> shiori pre-commit hook >>>"
+	// HookMarkerEnd marks the end of the shiori-managed block in pre-commit.
+	HookMarkerEnd = "# <<< shiori pre-commit hook <<<"
+	// HookCommand is the non-blocking command written inside the pre-commit hook block.
+	HookCommand = "command -v shiori >/dev/null 2>&1 && shiori sync --staged || true"
+)
+
+// InitRepository abstracts filesystem and Git I/O required by InitService.
+type InitRepository interface {
+	EnsureShioriDir() error
+	ReadGitignore() (data []byte, exists bool, err error)
+	WriteGitignore(data []byte) error
+	GitHooksStatus(ctx context.Context) (isGit bool, configuredHooksPath string, err error)
+	ReadPreCommitHook(ctx context.Context) (data []byte, exists bool, err error)
+	WritePreCommitHook(ctx context.Context, data []byte, createNew bool) error
+	CreateAgentRulesIfNotExist(data []byte) (created bool, err error)
+}
+
+// InitService initializes a repository for shiori (.shiori/, full index, .gitignore,
+// Git pre-commit hook, and optional AGENTS.md template).
+type InitService struct {
+	repo    InitRepository
+	syncSvc *SyncService
+}
+
+// NewInitService constructs an InitService with the given InitRepository and SyncService.
+func NewInitService(repo InitRepository, syncSvc *SyncService) *InitService {
+	return &InitService{
+		repo:    repo,
+		syncSvc: syncSvc,
+	}
+}
+
+// Init initializes .shiori/, builds a full index, updates .gitignore, registers the
+// pre-commit hook when safe, and optionally creates AGENTS.md if absent.
+func (s *InitService) Init(ctx context.Context, opts InitOptions) (InitReport, error) {
+	if err := ctx.Err(); err != nil {
+		return InitReport{}, err
+	}
+	if err := s.repo.EnsureShioriDir(); err != nil {
+		return InitReport{}, err
+	}
+
+	syncReport, err := s.syncSvc.Sync(ctx, SyncOptions{Full: true})
+	if err != nil {
+		return InitReport{}, err
+	}
+
+	report := InitReport{
+		TotalFiles:        syncReport.TotalFiles,
+		TotalSymbols:      syncReport.TotalSymbols,
+		AgentRulesSnippet: AgentRulesSnippet(),
+		HookGuide:         HookIntegrationGuide(),
+	}
+
+	// Update .gitignore if .shiori/ is not already registered.
+	giData, giExists, err := s.repo.ReadGitignore()
+	if err != nil {
+		return InitReport{}, err
+	}
+	if nextGI, changed := UpdateGitignoreContent(giData, giExists); changed {
+		if err := s.repo.WriteGitignore(nextGI); err != nil {
+			return InitReport{}, err
+		}
+		report.GitignoreUpdated = true
+	}
+
+	// Register pre-commit hook if inside a Git repo and safe to modify.
+	isGit, configuredHooksPath, err := s.repo.GitHooksStatus(ctx)
+	if err != nil {
+		return InitReport{}, err
+	}
+	switch {
+	case !isGit:
+		report.HookStatus = HookStatusSkipped
+		report.HookMessage = "skipped (not a git repository)"
+	case configuredHooksPath != "":
+		report.HookStatus = HookStatusSkipped
+		report.HookMessage = fmt.Sprintf("skipped (core.hooksPath is configured: %s)", configuredHooksPath)
+		report.HookManualNotice = formatManualHookNotice(
+			fmt.Sprintf("core.hooksPath is configured (%s); skipping automatic pre-commit hook registration", configuredHooksPath),
+		)
+	default:
+		hookData, hookExists, err := s.repo.ReadPreCommitHook(ctx)
+		if err != nil {
+			return InitReport{}, err
+		}
+		nextHook, status, skipReason := UpdatePreCommitHookContent(hookData, hookExists)
+		if status == HookStatusSkipped {
+			report.HookStatus = HookStatusSkipped
+			report.HookMessage = fmt.Sprintf("skipped (%s)", skipReason)
+			report.HookManualNotice = formatManualHookNotice(skipReason)
+		} else {
+			if err := s.repo.WritePreCommitHook(ctx, nextHook, !hookExists); err != nil {
+				return InitReport{}, err
+			}
+			report.HookStatus = status
+			if status == HookStatusInstalled {
+				report.HookMessage = "installed pre-commit hook"
+			} else {
+				report.HookMessage = "updated pre-commit hook"
+			}
+		}
+	}
+
+	if opts.WithAgentRules {
+		created, err := s.repo.CreateAgentRulesIfNotExist([]byte(report.AgentRulesSnippet))
+		if err != nil {
+			return InitReport{}, err
+		}
+		report.AgentRulesCreated = created
+		report.AgentRulesExisted = !created
+	}
+
+	return report, nil
+}
+
+// UpdateGitignoreContent ensures ".shiori/" is registered in .gitignore content.
+// It treats ".shiori", ".shiori/", "/.shiori", and "/.shiori/" as already registered,
+// preserves CRLF if present in the existing file, and ensures a leading newline before
+// appending when the existing file does not end with a newline.
+func UpdateGitignoreContent(existing []byte, exists bool) ([]byte, bool) {
+	if !exists || len(existing) == 0 {
+		return []byte(".shiori/\n"), true
+	}
+
+	raw := string(existing)
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimRight(line, "\r")
+		switch trimmed {
+		case ".shiori", ".shiori/", "/.shiori", "/.shiori/":
+			return existing, false
+		}
+	}
+
+	eol := "\n"
+	if strings.Contains(raw, "\r\n") {
+		eol = "\r\n"
+	}
+
+	var sb strings.Builder
+	sb.Grow(len(raw) + len(".shiori/") + 2*len(eol))
+	sb.WriteString(raw)
+	if !strings.HasSuffix(raw, "\n") {
+		sb.WriteString(eol)
+	}
+	sb.WriteString(".shiori/")
+	sb.WriteString(eol)
+	return []byte(sb.String()), true
+}
+
+// UpdatePreCommitHookContent computes the updated pre-commit hook content.
+// If the hook does not exist, it creates a new "#!/bin/sh" script containing the
+// shiori marker block. If it exists with a sh/bash/zsh shebang or no shebang, it
+// replaces an existing marker block or appends one at the end. For any other shebang,
+// it returns HookStatusSkipped with a reason and leaves existing content unchanged.
+func UpdatePreCommitHookContent(existing []byte, exists bool) ([]byte, string, string) {
+	block := hookMarkerBlock()
+	if !exists {
+		return []byte("#!/bin/sh\n" + block), HookStatusInstalled, ""
+	}
+
+	raw := string(existing)
+	if raw == "" {
+		return []byte(block), HookStatusUpdated, ""
+	}
+
+	firstLine := raw
+	if idx := strings.IndexByte(raw, '\n'); idx >= 0 {
+		firstLine = raw[:idx]
+	}
+	firstLine = strings.TrimRight(firstLine, "\r")
+	if strings.HasPrefix(firstLine, "#!") && !isSupportedShellShebang(firstLine) {
+		return existing, HookStatusSkipped, fmt.Sprintf("existing pre-commit hook uses unsupported shebang %q", firstLine)
+	}
+
+	hasTrailingLF := strings.HasSuffix(raw, "\n")
+	trimmed := strings.TrimSuffix(raw, "\n")
+	lines := strings.Split(trimmed, "\n")
+
+	startIdx := -1
+	endIdx := -1
+	for i, line := range lines {
+		clean := strings.TrimRight(line, "\r")
+		if startIdx < 0 {
+			if clean == HookMarkerStart {
+				startIdx = i
+			}
+		} else if clean == HookMarkerEnd {
+			endIdx = i
+			break
+		}
+	}
+
+	if startIdx >= 0 && endIdx > startIdx {
+		outLines := make([]string, 0, len(lines)-(endIdx-startIdx)+2)
+		outLines = append(outLines, lines[:startIdx]...)
+		outLines = append(outLines, HookMarkerStart, HookCommand, HookMarkerEnd)
+		outLines = append(outLines, lines[endIdx+1:]...)
+		res := strings.Join(outLines, "\n")
+		if hasTrailingLF || endIdx == len(lines)-1 {
+			res += "\n"
+		}
+		return []byte(res), HookStatusUpdated, ""
+	}
+
+	var sb strings.Builder
+	sb.Grow(len(raw) + 1 + len(block))
+	sb.WriteString(raw)
+	if !hasTrailingLF {
+		sb.WriteByte('\n')
+	}
+	sb.WriteString(block)
+	return []byte(sb.String()), HookStatusUpdated, ""
+}
+
+func hookMarkerBlock() string {
+	return HookMarkerStart + "\n" + HookCommand + "\n" + HookMarkerEnd + "\n"
+}
+
+func isSupportedShellShebang(firstLine string) bool {
+	rest := strings.TrimSpace(strings.TrimPrefix(firstLine, "#!"))
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return false
+	}
+	base := baseNameSlash(fields[0])
+	if isPOSIXShellName(base) {
+		return true
+	}
+	if base == "env" {
+		for _, tok := range fields[1:] {
+			if strings.HasPrefix(tok, "-") || strings.Contains(tok, "=") {
+				continue
+			}
+			return isPOSIXShellName(baseNameSlash(tok))
+		}
+	}
+	return false
+}
+
+func baseNameSlash(s string) string {
+	if i := strings.LastIndexByte(s, '/'); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
+func isPOSIXShellName(name string) bool {
+	switch name {
+	case "sh", "bash", "zsh":
+		return true
+	default:
+		return false
+	}
+}
+
+func formatManualHookNotice(reason string) string {
+	return fmt.Sprintf(
+		"shiori: pre-commit hook skipped: %s\n"+
+			"To sync staged files manually in your pre-commit hook, add:\n"+
+			"  %s",
+		reason, HookCommand,
+	)
+}
+
+// AgentRulesSnippet returns the recommended agent rules snippet for AGENTS.md / CLAUDE.md.
+func AgentRulesSnippet() string {
+	return `## Repository Exploration Rules (shiori)
+
+- Start with ` + "`shiori find <query>`" + ` to locate symbol coordinates (` + "`<path>:<start>-<end> (<total>L)`" + `).
+- Read only the target range with ` + "`shiori slice <file> <start>-<end>`" + `.
+- Use ` + "`shiori slice <file> all`" + ` only for small files (` + "`<= 80L`" + `).
+- Do not read ` + "`.shiori/index.tsv`" + ` directly; always query through ` + "`shiori find`" + `.
+- Use ` + "`shiori grep <pattern>`" + ` instead of ` + "`rg`" + ` or ` + "`grep`" + ` for text search.
+`
+}
+
+// HookIntegrationGuide returns the agent completion hook guide for Claude Code (Stop)
+// and Gemini CLI (AfterAgent). Every command example always exits with code 0.
+func HookIntegrationGuide() string {
+	return `## Agent Hook Integration Guide
+
+Configure your agent's completion hook so the index stays fresh without ever blocking the agent (exit code must always be 0):
+
+- Claude Code (` + "`Stop`" + ` hook):
+  - POSIX (macOS / Linux / WSL): ` + "`shiori sync >/dev/null 2>&1 || true`" + `
+  - PowerShell (Windows): ` + "`shiori sync *> $null; exit 0`" + `
+- Gemini CLI (` + "`AfterAgent`" + ` hook):
+  - POSIX (macOS / Linux / WSL): ` + "`shiori sync >/dev/null 2>&1 || true`" + `
+  - PowerShell (Windows): ` + "`shiori sync *> $null; exit 0`" + `
+`
+}

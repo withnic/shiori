@@ -29,9 +29,9 @@
 - [x] Rust パーサーが `fn`, `struct`, `enum`, `trait`, `impl`, `impl` 内 `fn`（深度 1）, `type`, `mod`, `macro_rules!` を正確に抽出し、直前の `#[...]` アトリビュートを `StartLine` に含め、ネストコメント・生文字列 `r#"..."#`・生識別子 `r#type`・ライフタイム `'a`・文字リテラル `'{'` を誤認しない
 
 ## 3. インデックス同期・初期化（`init` / `sync`）
-- [ ] `shiori init [--with-agent-rules]` が `.shiori/index.tsv`・`.shiori/manifest.json` を構築し、`.gitignore` へ `.shiori/` を重複なく追記する
-- [ ] `shiori init` が Git リポジトリ時に `git rev-parse --git-path hooks` の `pre-commit` へ冪等マーカー付き・非破壊・非ブロッキングで `shiori sync --staged` を登録する（非 Git・`core.hooksPath` 設定時・`sh` 系以外の既存フックでは書き込まずに案内する）
-- [ ] `shiori init --with-agent-rules` が既存 `AGENTS.md` を変更せず、未存在時のみ作成する。フック連携ガイドのコマンド例が常に終了コード `0` で終わる
+- [x] `shiori init [--with-agent-rules]` が `.shiori/index.tsv`・`.shiori/manifest.json` を構築し、`.gitignore` へ `.shiori/` を重複なく追記する
+- [x] `shiori init` が Git リポジトリ時に `git rev-parse --git-path hooks` の `pre-commit` へ冪等マーカー付き・非破壊・非ブロッキングで `shiori sync --staged` を登録する（非 Git・`core.hooksPath` 設定時・`sh` 系以外の既存フックでは書き込まずに案内する）
+- [x] `shiori init --with-agent-rules` が既存 `AGENTS.md` を変更せず、未存在時のみ作成する。フック連携ガイドのコマンド例が常に終了コード `0` で終わる
 - [x] `shiori sync [--full | --staged]` が 2 段階変更判定（mtime+size → SHA-256 先頭 16 文字、racy 判定あり）と Double-Checked Locking（ロック後の再読込と再判定）・アトミック保存（`index.tsv` → `manifest.json` の順）を行い、変更 0 件時はロック取得もディスク書き込みも行わない
 - [x] `shiori sync --staged` がリネーム元の削除と非 ASCII パスを取りこぼさない（`--no-renames -z`）
 - [ ] 未初期化での `sync` / `find` が `.shiori/` を作らずに `E_NOT_FOUND` を返し、インデックス破損時は `sync` が全再構築する
