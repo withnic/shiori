@@ -214,7 +214,7 @@ func TestRunHelpVersionAndErrors(t *testing.T) {
 	})
 
 	t.Run("unimplemented subcommand stubs", func(t *testing.T) {
-		for _, sub := range []string{"init", "sync", "find", "slice", "grep", "doctor"} {
+		for _, sub := range []string{"init", "find", "slice", "grep", "doctor"} {
 			var stdout, stderr bytes.Buffer
 			code := Run([]string{sub}, Deps{Stdout: &stdout, Stderr: &stderr})
 			if code != apperr.ExitInvalidArgs {

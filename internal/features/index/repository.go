@@ -1,0 +1,324 @@
+package index
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"shiori/internal/shared/apperr"
+	"shiori/internal/shared/clock"
+	"shiori/internal/shared/gitclient"
+	"shiori/internal/shared/ignore"
+	"shiori/internal/shared/osfs"
+	"shiori/internal/shared/pathutil"
+)
+
+const (
+	shioriDirName    = ".shiori"
+	indexFileName    = "index.tsv"
+	manifestFileName = "manifest.json"
+	lockFileName     = "index.lock"
+)
+
+// FSRepository implements Repository against the local filesystem and Git CLI.
+type FSRepository struct {
+	repoRoot string
+	git      *gitclient.Client
+	clock    clock.Clock
+	sleeper  clock.Sleeper
+}
+
+// NewFSRepository constructs an FSRepository rooted at repoRoot.
+func NewFSRepository(repoRoot string, gc *gitclient.Client, clk clock.Clock, sleeper clock.Sleeper) *FSRepository {
+	if gc == nil {
+		gc = gitclient.New()
+	}
+	if clk == nil {
+		clk = clock.RealClock{}
+	}
+	if sleeper == nil {
+		sleeper = clock.RealSleeper{}
+	}
+	return &FSRepository{
+		repoRoot: filepath.Clean(repoRoot),
+		git:      gc,
+		clock:    clk,
+		sleeper:  sleeper,
+	}
+}
+
+func (r *FSRepository) shioriDir() string {
+	return filepath.Join(r.repoRoot, shioriDirName)
+}
+
+func (r *FSRepository) indexPath() string {
+	return filepath.Join(r.shioriDir(), indexFileName)
+}
+
+func (r *FSRepository) manifestPath() string {
+	return filepath.Join(r.shioriDir(), manifestFileName)
+}
+
+func (r *FSRepository) lockPath() string {
+	return filepath.Join(r.shioriDir(), lockFileName)
+}
+
+// ShioriDirExists reports whether .shiori/ exists as a directory in the repository root.
+func (r *FSRepository) ShioriDirExists() (bool, error) {
+	info, err := os.Stat(r.shioriDir())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, apperr.IOFailure("stat "+r.shioriDir(), err)
+	}
+	return info.IsDir(), nil
+}
+
+// ScanFiles walks the repository root without following symlinks, applying default
+// exclusions, root/subdirectory .gitignore rules, standard noise exclusions,
+// supported extension filtering, and path control-character filtering.
+func (r *FSRepository) ScanFiles(ctx context.Context) ([]FileStat, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	matcher, err := ignore.LoadMatcher(r.repoRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	var files []FileStat
+	walkErr := filepath.WalkDir(r.repoRoot, func(p string, d fs.DirEntry, entryErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entryErr != nil {
+			if p == r.repoRoot {
+				return apperr.IOFailure("walk repo root "+r.repoRoot, entryErr)
+			}
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if p == r.repoRoot {
+			return nil
+		}
+
+		// Never follow symlinks (files or directories).
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		rel, relErr := filepath.Rel(r.repoRoot, p)
+		if relErr != nil {
+			return apperr.IOFailure("resolve relative path "+p, relErr)
+		}
+		relPosix := filepath.ToSlash(rel)
+
+		if d.IsDir() {
+			if ignore.IsDefaultExcludedDir(d.Name()) || matcher.IsIgnored(relPosix, true) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+
+		if strings.ContainsAny(relPosix, "\t\r\n") {
+			return nil
+		}
+		if matcher.IsIgnored(relPosix, false) {
+			return nil
+		}
+		if !isSupportedExtension(relPosix) {
+			return nil
+		}
+
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			if errors.Is(infoErr, os.ErrNotExist) {
+				return nil
+			}
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+
+		files = append(files, FileStat{
+			RelPath:       relPosix,
+			MtimeUnixNano: info.ModTime().UnixNano(),
+			SizeBytes:     info.Size(),
+		})
+		return nil
+	})
+	if walkErr != nil {
+		return nil, walkErr
+	}
+	return files, nil
+}
+
+// StagedPaths returns POSIX relative paths of staged files via git diff --cached.
+// When the repository is not a Git work tree or git is unavailable, it returns
+// isGit=false with nil error so Core can decide on fallback behavior.
+func (r *FSRepository) StagedPaths(ctx context.Context) ([]string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	paths, err := r.git.StagedPaths(r.repoRoot)
+	if err != nil {
+		if gitclient.IsNotGit(err) {
+			return nil, false, nil
+		}
+		return nil, false, apperr.IOFailure("list staged git paths", err)
+	}
+	return paths, true, nil
+}
+
+// InspectFiles inspects specific POSIX relative paths without following symlinks,
+// returning FileStat entries for existing regular files that are not ignored and
+// have a supported extension.
+func (r *FSRepository) InspectFiles(ctx context.Context, relPaths []string) ([]FileStat, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(relPaths) == 0 {
+		return nil, nil
+	}
+	matcher, err := ignore.LoadMatcher(r.repoRoot)
+	if err != nil {
+		return nil, err
+	}
+
+	seen := make(map[string]struct{}, len(relPaths))
+	var files []FileStat
+	for _, raw := range relPaths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if strings.ContainsAny(raw, "\t\r\n") {
+			continue
+		}
+		relPosix := normalizeRepoRel(raw)
+		if relPosix == "" {
+			continue
+		}
+		if _, dup := seen[relPosix]; dup {
+			continue
+		}
+		seen[relPosix] = struct{}{}
+
+		if matcher.IsIgnored(relPosix, false) {
+			continue
+		}
+		if !isSupportedExtension(relPosix) {
+			continue
+		}
+
+		info, ok := r.lstatNoSymlinkPath(relPosix)
+		if !ok || !info.Mode().IsRegular() {
+			continue
+		}
+
+		files = append(files, FileStat{
+			RelPath:       relPosix,
+			MtimeUnixNano: info.ModTime().UnixNano(),
+			SizeBytes:     info.Size(),
+		})
+	}
+	return files, nil
+}
+
+// lstatNoSymlinkPath verifies that no component along relPosix is a symlink and
+// returns the FileInfo of the target file.
+func (r *FSRepository) lstatNoSymlinkPath(relPosix string) (os.FileInfo, bool) {
+	segs := strings.Split(relPosix, "/")
+	cur := r.repoRoot
+	var info os.FileInfo
+	for _, seg := range segs {
+		cur = filepath.Join(cur, seg)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return nil, false
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return nil, false
+		}
+		info = fi
+	}
+	return info, info != nil
+}
+
+// ReadFile reads the full contents of a repository-relative POSIX path.
+func (r *FSRepository) ReadFile(relPath string) ([]byte, error) {
+	fullPath := filepath.Join(r.repoRoot, filepath.FromSlash(relPath))
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, apperr.NotFound("file not found: " + relPath)
+		}
+		return nil, apperr.IOFailure("read file "+relPath, err)
+	}
+	return data, nil
+}
+
+// ReadIndex reads .shiori/index.tsv in a single os.ReadFile call.
+func (r *FSRepository) ReadIndex() ([]byte, bool, error) {
+	return readOptionalFile(r.indexPath())
+}
+
+// ReadManifest reads .shiori/manifest.json in a single os.ReadFile call.
+func (r *FSRepository) ReadManifest() ([]byte, bool, error) {
+	return readOptionalFile(r.manifestPath())
+}
+
+func readOptionalFile(p string) ([]byte, bool, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, apperr.IOFailure("read "+p, err)
+	}
+	return data, true, nil
+}
+
+// WriteIndex atomically writes .shiori/index.tsv.
+func (r *FSRepository) WriteIndex(data []byte) error {
+	return osfs.WriteFileAtomic(r.indexPath(), data, r.sleeper)
+}
+
+// WriteManifest atomically writes .shiori/manifest.json.
+func (r *FSRepository) WriteManifest(data []byte) error {
+	return osfs.WriteFileAtomic(r.manifestPath(), data, r.sleeper)
+}
+
+// AcquireLock acquires .shiori/index.lock using the injected Clock and Sleeper.
+func (r *FSRepository) AcquireLock() (LockHandle, error) {
+	return osfs.AcquireLock(r.lockPath(), r.clock, r.sleeper)
+}
+
+func isSupportedExtension(relPosix string) bool {
+	ext := strings.ToLower(path.Ext(relPosix))
+	_, ok := defaultExtToLang[ext]
+	return ok
+}
+
+func normalizeRepoRel(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	norm := pathutil.NormalizePOSIX(raw)
+	norm = strings.TrimPrefix(norm, "./")
+	norm = strings.TrimPrefix(norm, "/")
+	if norm == "" || norm == "." || norm == ".." || strings.HasPrefix(norm, "../") {
+		return ""
+	}
+	return norm
+}

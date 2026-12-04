@@ -67,6 +67,13 @@ type Manifest struct {
 	Files     map[string]FileFingerprint `json:"files"`
 }
 
+// FileStat holds minimal filesystem metadata collected during repository scanning.
+type FileStat struct {
+	RelPath       string // POSIX relative path ("/" separated)
+	MtimeUnixNano int64
+	SizeBytes     int64
+}
+
 // SyncOptions configures an index synchronization run.
 type SyncOptions struct {
 	Full   bool
@@ -84,6 +91,21 @@ type SyncReport struct {
 	LockTimedOut   bool
 	StagedFallback bool
 	Rebuilt        bool
+	Warnings       []string
+}
+
+// SyncPlan summarizes pending index changes without acquiring locks or writing to disk.
+type SyncPlan struct {
+	Added        int
+	Updated      int
+	Removed      int
+	MtimeUpdated int
+	Rebuilt      bool
+}
+
+// HasChanges reports whether any index or manifest update is needed.
+func (p SyncPlan) HasChanges() bool {
+	return p.Rebuilt || p.Added > 0 || p.Updated > 0 || p.Removed > 0 || p.MtimeUpdated > 0
 }
 
 // InitOptions configures a repository initialization run.
