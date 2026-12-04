@@ -58,8 +58,7 @@ type ParserRegistry struct {
 }
 
 // NewParserRegistry creates a ParserRegistry with all supported extensions configured
-// and the built-in Go and TypeScript/JavaScript parsers registered.
-// Additional language parsers (Rust) can be registered via Register.
+// and the built-in Go, TypeScript/JavaScript, and Rust parsers registered.
 func NewParserRegistry() *ParserRegistry {
 	extMap := make(map[string]Language, len(defaultExtToLang))
 	for ext, lang := range defaultExtToLang {
@@ -73,6 +72,7 @@ func NewParserRegistry() *ParserRegistry {
 	tsParser := NewTSParser()
 	r.Register(LangTypeScript, tsParser)
 	r.Register(LangJavaScript, tsParser)
+	r.Register(LangRust, NewRustParser())
 	return r
 }
 

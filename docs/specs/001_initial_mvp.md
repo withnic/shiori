@@ -26,7 +26,7 @@
 ## 2. 言語別パーサー（Go / TypeScript(JS) / Rust）
 - [x] Go パーサーが `func`, `method`, `struct`, `interface`, `type`, `const`, `var` の正確な `StartLine`〜`EndLine` と 03 §4.1 のシグネチャ（正規化済み・`...` 込み 160 文字以内）を抽出する（部分構文エラー耐性あり）
 - [x] TypeScript / JavaScript パーサーが `function`, `class`, `method`（深度 1）, `interface`, `type`（複数行ユニオン型含む）, `enum`, 関数値の `const`（ジェネリック・戻り値インライン型・式本体含む）を正確に抽出し、コメント・文字列・テンプレートリテラル内 `${}`・正規表現リテラル・JSX テキスト内の `'` を誤認しない
-- [ ] Rust パーサーが `fn`, `struct`, `enum`, `trait`, `impl`, `impl` 内 `fn`（深度 1）, `type`, `mod`, `macro_rules!` を正確に抽出し、直前の `#[...]` アトリビュートを `StartLine` に含め、ネストコメント・生文字列 `r#"..."#`・生識別子 `r#type`・ライフタイム `'a`・文字リテラル `'{'` を誤認しない
+- [x] Rust パーサーが `fn`, `struct`, `enum`, `trait`, `impl`, `impl` 内 `fn`（深度 1）, `type`, `mod`, `macro_rules!` を正確に抽出し、直前の `#[...]` アトリビュートを `StartLine` に含め、ネストコメント・生文字列 `r#"..."#`・生識別子 `r#type`・ライフタイム `'a`・文字リテラル `'{'` を誤認しない
 
 ## 3. インデックス同期・初期化（`init` / `sync`）
 - [ ] `shiori init [--with-agent-rules]` が `.shiori/index.tsv`・`.shiori/manifest.json` を構築し、`.gitignore` へ `.shiori/` を重複なく追記する

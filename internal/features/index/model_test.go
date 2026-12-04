@@ -216,12 +216,12 @@ func TestParserRegistry(t *testing.T) {
 		}
 	}
 
-	// Supported extension without a registered parser yet (Phase 03b).
-	if gotLang, supported := reg.LanguageForPath("a.rs"); !supported || gotLang != LangRust {
-		t.Errorf("LanguageForPath(%q) = (%q, %v), want (%q, true)", "a.rs", gotLang, supported, LangRust)
-	}
-	if _, _, ok := reg.Lookup("a.rs"); ok {
-		t.Errorf("Lookup(%q) expected ok=false before Rust parser registration", "a.rs")
+	// Registered Rust extension (including uppercase).
+	for _, path := range []string{"a.rs", "LIB.RS"} {
+		gotLang, p, ok := reg.Lookup(path)
+		if !ok || gotLang != LangRust || p == nil {
+			t.Errorf("Lookup(%q) = (%q, %v, %v), want (%q, non-nil, true)", path, gotLang, p, ok, LangRust)
+		}
 	}
 
 	// Unsupported extension.
