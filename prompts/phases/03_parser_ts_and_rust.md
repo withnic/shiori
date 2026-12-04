@@ -13,6 +13,8 @@
 ## 2. 前フェーズからの引き継ぎ
 * Phase 02 で `internal/features/index/` に `model.go`, `parser.go`, `lexer.go`, `parser_go.go` とそれらの単体テストが実装済み。
 * `lexer.go` の共通字句解析ユーティリティと `ParserRegistry` を活用して TS/JS パーサーを追加する。
+  * 正規表現リテラル・JSX は `LexerOptions.CustomSkip` に言語固有のスキップフックを差し込んで処理する（`SkipNonCode`・`SkipBalancedBrace`・テンプレートリテラル補間 `${ ... }` の内側から自動で呼ばれる）。
+  * 閉じないブレースで EOF に達した場合、`SkipBalancedBrace` / `SkipBalancedDelim` は `ok=false` とともに `startLine <= endLine <= totalLines` を満たす最終行（末尾が `\n` なら `l.line - 1`）を返すため、そのまま `EndLine` に使っても `index.tsv` の範囲不変条件を壊さない。
 
 ## 3. 今回の実装タスク
 

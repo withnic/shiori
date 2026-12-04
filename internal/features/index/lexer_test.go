@@ -112,20 +112,25 @@ func TestLexerRustRawStringsAndRawIdent(t *testing.T) {
 
 func TestLexerUnclosedConstructsDoNotPanic(t *testing.T) {
 	cases := []struct {
-		name string
-		src  string
-		opts LexerOptions
+		name      string
+		src       string
+		opts      LexerOptions
+		wantStart int
+		wantEnd   int
 	}{
-		{"unclosed_brace", "{\n  foo();\n", LexerOptions{}},
-		{"unclosed_block_comment", "{\n  /* unclosed\n", LexerOptions{NestedBlockComments: true}},
-		{"unclosed_double_quote", "{\n  \"unclosed\\", LexerOptions{}},
-		{"unclosed_single_quote", "{\n  'unclosed\\", LexerOptions{SingleQuoteStrings: true}},
-		{"unclosed_template", "{\n  `unclosed ${ { a: 1", LexerOptions{TemplateLiterals: true}},
-		{"unclosed_raw_string", "{\n  r##\" unclosed \"#", LexerOptions{RustRawStrings: true}},
+		{"unclosed_brace_trailing_lf", "{\n  foo();\n", LexerOptions{}, 1, 2},
+		{"unclosed_brace_single_line_lf", "{\n", LexerOptions{}, 1, 1},
+		{"unclosed_brace_no_trailing_lf", "{\n  foo();", LexerOptions{}, 1, 2},
+		{"unclosed_block_comment", "{\n  /* unclosed\n", LexerOptions{NestedBlockComments: true}, 1, 2},
+		{"unclosed_double_quote", "{\n  \"unclosed\\", LexerOptions{}, 1, 2},
+		{"unclosed_single_quote", "{\n  'unclosed\\", LexerOptions{SingleQuoteStrings: true}, 1, 2},
+		{"unclosed_template", "{\n  `unclosed ${ { a: 1", LexerOptions{TemplateLiterals: true}, 1, 2},
+		{"unclosed_raw_string", "{\n  r##\" unclosed \"#", LexerOptions{RustRawStrings: true}, 1, 2},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			totalLines := countNormalizedLines([]byte(tc.src))
 			lex := NewLexer([]byte(tc.src), tc.opts)
 			start, end, ok := lex.SkipBalancedBrace()
 			if ok {
@@ -133,6 +138,12 @@ func TestLexerUnclosedConstructsDoNotPanic(t *testing.T) {
 			}
 			if !lex.EOF() {
 				t.Errorf("expected lexer at EOF after unclosed construct, pos=%d len=%d", lex.Pos(), lex.Len())
+			}
+			if start < 1 || end < start || end > totalLines {
+				t.Errorf("line range (%d-%d) violates 1 <= start <= end <= totalLines (%d)", start, end, totalLines)
+			}
+			if start != tc.wantStart || end != tc.wantEnd {
+				t.Errorf("got lines (%d-%d), want (%d-%d)", start, end, tc.wantStart, tc.wantEnd)
 			}
 		})
 	}

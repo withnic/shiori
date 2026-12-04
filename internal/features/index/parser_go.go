@@ -25,8 +25,9 @@ func (p *GoParser) Parse(relPath string, src []byte) ([]SymbolEntry, int) {
 	}
 
 	fset := token.NewFileSet()
-	// Ignore parse error to salvage symbols from partially edited files.
-	file, _ := parser.ParseFile(fset, relPath, norm, 0)
+	// Use AllErrors so go/parser does not bail out after 10 syntax errors and
+	// discard valid earlier declarations in partially edited files.
+	file, _ := parser.ParseFile(fset, relPath, norm, parser.AllErrors|parser.SkipObjectResolution)
 	if file == nil {
 		return nil, totalLines
 	}

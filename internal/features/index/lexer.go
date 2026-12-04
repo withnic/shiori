@@ -378,7 +378,8 @@ func (l *Lexer) SkipTrivia() {
 // matching closing delimiter while ignoring delimiters inside comments, strings,
 // template literals, raw strings, and CustomSkip constructs.
 // Returns (startLine, endLine, true) when matched, or (startLine, lastLine, false)
-// if EOF is reached before closing. Returns (0, 0, false) if Peek() != open.
+// if EOF is reached before closing (where startLine <= lastLine <= totalLines).
+// Returns (0, 0, false) if Peek() != open.
 func (l *Lexer) SkipBalancedDelim(open, close byte) (startLine int, endLine int, ok bool) {
 	if l.Peek() != open {
 		return 0, 0, false
@@ -405,7 +406,11 @@ func (l *Lexer) SkipBalancedDelim(open, close byte) (startLine int, endLine int,
 	if depth == 0 {
 		return startLine, endLine, true
 	}
-	return startLine, l.line, false
+	lastLine := l.line
+	if l.pos > 0 && l.src[l.pos-1] == '\n' && lastLine > startLine {
+		lastLine--
+	}
+	return startLine, lastLine, false
 }
 
 // SkipBalancedBrace skips from '{' to its matching '}', returning the 1-indexed

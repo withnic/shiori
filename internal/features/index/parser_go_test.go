@@ -154,6 +154,58 @@ func InProgress(x int {
 	}
 }
 
+func TestGoParserPartialSyntaxErrorRescueOverTenErrors(t *testing.T) {
+	// Include more than 11 distinct-line syntax errors after valid declarations
+	// to verify go/parser does not bail out and drop earlier symbols.
+	src := `package broken
+
+type ValidStruct struct {
+	Name string
+}
+
+func ValidFunc() int {
+	return 1
+}
+
+func err01( {
+func err02( {
+func err03( {
+func err04( {
+func err05( {
+func err06( {
+func err07( {
+func err08( {
+func err09( {
+func err10( {
+func err11( {
+func err12( {
+func err13( {
+`
+
+	p := NewGoParser()
+	got, totalLines := p.Parse("many_errors.go", []byte(src))
+	if totalLines == 0 {
+		t.Fatalf("expected non-zero totalLines")
+	}
+
+	foundStruct := false
+	foundFunc := false
+	for _, e := range got {
+		if e.StartLine < 1 || e.StartLine > e.EndLine || e.EndLine > totalLines {
+			t.Errorf("invalid line range in rescued entry: %+v", e)
+		}
+		if e.Kind == "struct" && e.Signature == "type ValidStruct struct" && e.StartLine == 3 && e.EndLine == 5 {
+			foundStruct = true
+		}
+		if e.Kind == "func" && e.Signature == "func ValidFunc() int" && e.StartLine == 7 && e.EndLine == 9 {
+			foundFunc = true
+		}
+	}
+	if !foundStruct || !foundFunc {
+		t.Fatalf("failed to rescue valid declarations with >11 syntax errors: foundStruct=%v foundFunc=%v got=%+v", foundStruct, foundFunc, got)
+	}
+}
+
 func TestGoParserEmptyAndCommentsOnly(t *testing.T) {
 	p := NewGoParser()
 

@@ -58,7 +58,7 @@ crates/engine/src/lib.rs:5-13 (180L)	rs	struct	pub struct Plan
   * Go: `func` | `method` | `struct` | `interface` | `type` | `const` | `var`
   * TS/JS: `function` | `class` | `method` | `interface` | `type` | `enum` | `const`
   * Rust: `fn` | `struct` | `enum` | `trait` | `impl` | `type` | `mod` | `macro`
-* `signature`: シンボル宣言ヘッダを 1 行に正規化した文字列（改行・CR・タブ・連続空白を単一スペースに圧縮、前後トリム）。正規化後に **160 文字**を超える場合は先頭 `157` 文字＋`...` にし、`...` を含めて 160 文字以内に収める。
+* `signature`: シンボル宣言ヘッダを 1 行に正規化した文字列（改行・CR・タブ・連続空白〔Unicode 空白を含む〕を単一スペースに圧縮、前後トリム）。正規化後に **160 文字**を超える場合は先頭 `157` 文字＋`...` にし、`...` を含めて 160 文字以内に収める。
 * 行のパース（`index.tsv` 読込）: タブで 4 フィールドに分割し、第 1 フィールドを正規表現 `^(.*):(\d+)-(\d+) \((\d+)L\)$`（`rel_path` 側は貪欲一致。`rel_path` に `:` や ` (` が含まれても右端から確定する）で分解する。フィールド数不一致・数値不正・`1 <= start <= end <= total` 違反・未知の `lang` はインデックス破損とみなす。
 * ソート順: `rel_path` 昇順 → `start_line` 昇順 → `end_line` 昇順 → `kind` 昇順 → `signature` 昇順（決定論的出力を保証）。
 

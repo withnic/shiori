@@ -11,6 +11,8 @@
 ## 2. 前フェーズからの引き継ぎ
 * Phase 02 / 03 で `internal/features/index/` に `model.go`, `parser.go`, `lexer.go`, `parser_go.go`, `parser_ts.go` とそれらの単体テストが実装済み。
 * `lexer.go` の共通字句解析（ネスト可能ブロックコメント・生文字列のオプション）を活用する。
+  * Rust の文字リテラル・バイトリテラル（`'{'`・`'\''`・`'\u{...}'`・`b'{'` 等）は `LexerOptions.CustomSkip` で差し込み、`SingleQuoteStrings` は `false` のままにする（ライフタイム `'a` を文字列と誤認させないため）。
+  * 閉じないブレースで EOF に達した場合、`SkipBalancedBrace` / `SkipBalancedDelim` は `ok=false` とともに `startLine <= endLine <= totalLines` を満たす最終行（末尾が `\n` なら `l.line - 1`）を返すため、そのまま `EndLine` に使っても `index.tsv` の範囲不変条件を壊さない。
 
 ## 3. 今回の実装タスク
 

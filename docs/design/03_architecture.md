@@ -152,7 +152,7 @@ shiori/
 
 ### 4.1 Go パーサー（`parser_go.go`）
 
-* `go/token` + `go/parser`（`src` に `[]byte` を渡す）を使用。編集中で一部構文エラーがあっても返却された部分 AST から可能な限りシンボルを抽出する。
+* `go/token` + `go/parser`（`src` に `[]byte` を渡す）を使用。`parser.AllErrors` を指定してエラー件数上限（10 件）による途中打ち切りを防ぎ、編集中で一部構文エラーがあっても返却された部分 AST から可能な限りシンボルを抽出する。
 * 抽出対象:
   * `*ast.FuncDecl`: 関数（`func`）およびレシーバ付きメソッド（`method`）。`Pos()`〜`End()` の行範囲。
   * `*ast.GenDecl`（`TYPE` / `CONST` / `VAR`）:
