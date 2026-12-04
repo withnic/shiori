@@ -96,3 +96,9 @@ prefix_rule(
     decision = "forbidden",
     justification = "Blocked by reifu deny_commands",
 )
+
+prefix_rule(
+    pattern = ["rg"],
+    decision = "forbidden",
+    justification = "Blocked by reifu deny_commands",
+)

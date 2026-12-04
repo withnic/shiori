@@ -35,7 +35,8 @@
       "run_shell_command(Remove-Item*-Recurse*)",
       "run_shell_command(rd /s*)",
       "run_shell_command(rmdir /s*)",
-      "run_shell_command(del /s*)"
+      "run_shell_command(del /s*)",
+      "run_shell_command(rg *)"
     ]
   }
 }

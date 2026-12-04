@@ -57,7 +57,8 @@
       "Edit(~/AppData/Local/reifu/**)",
       "Edit(C:/Windows/**)",
       "Edit(C:/Program Files/**)",
-      "Edit(C:/Program Files (x86)/**)"
+      "Edit(C:/Program Files (x86)/**)",
+      "Bash(rg *)"
     ]
   }
 }

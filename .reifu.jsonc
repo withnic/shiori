@@ -8,7 +8,7 @@
   "permissions": {
     // Add project commands here or import additions with reifu sync --import.
     "allow_commands": ["*"],
-    "deny_commands": ["reifu codex trust*","reifu trust*","reifu limits clear*","reifu gate approve*","reifu preset apply*","reifu update*","git push *","git push*","git reset --hard*","git clean*","git checkout -- *","git branch -D*","rm -rf *","Remove-Item*-Recurse*","rd /s*","rmdir /s*","del /s*"],
+    "deny_commands": ["reifu codex trust*","reifu trust*","reifu limits clear*","reifu gate approve*","reifu preset apply*","reifu update*","git push *","git push*","git reset --hard*","git clean*","git checkout -- *","git branch -D*","rm -rf *","Remove-Item*-Recurse*","rd /s*","rmdir /s*","del /s*","rg *"],
     "deny_paths": [".env",".env.*","**/.env","**/.env.*"]
   },
   "sandbox": {"mode":"workspace-write","approval_policy":"never","network_access":true},
