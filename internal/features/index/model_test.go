@@ -199,23 +199,29 @@ func TestParserRegistry(t *testing.T) {
 		t.Fatalf("expected Go parser for .GO, got lang=%q parser=%v ok=%v", lang, p, ok)
 	}
 
-	// Supported extensions without a registered parser yet (Phase 03).
+	// Registered TypeScript/JavaScript extensions (including uppercase).
 	for path, wantLang := range map[string]Language{
 		"a.ts":  LangTypeScript,
 		"a.tsx": LangTypeScript,
 		"a.mts": LangTypeScript,
 		"a.cts": LangTypeScript,
+		"A.TSX": LangTypeScript,
 		"a.js":  LangJavaScript,
 		"a.jsx": LangJavaScript,
-		"a.rs":  LangRust,
+		"A.JSX": LangJavaScript,
 	} {
-		gotLang, supported := reg.LanguageForPath(path)
-		if !supported || gotLang != wantLang {
-			t.Errorf("LanguageForPath(%q) = (%q, %v), want (%q, true)", path, gotLang, supported, wantLang)
+		gotLang, p, ok := reg.Lookup(path)
+		if !ok || gotLang != wantLang || p == nil {
+			t.Errorf("Lookup(%q) = (%q, %v, %v), want (%q, non-nil, true)", path, gotLang, p, ok, wantLang)
 		}
-		if _, _, ok := reg.Lookup(path); ok {
-			t.Errorf("Lookup(%q) expected ok=false before parser registration", path)
-		}
+	}
+
+	// Supported extension without a registered parser yet (Phase 03b).
+	if gotLang, supported := reg.LanguageForPath("a.rs"); !supported || gotLang != LangRust {
+		t.Errorf("LanguageForPath(%q) = (%q, %v), want (%q, true)", "a.rs", gotLang, supported, LangRust)
+	}
+	if _, _, ok := reg.Lookup("a.rs"); ok {
+		t.Errorf("Lookup(%q) expected ok=false before Rust parser registration", "a.rs")
 	}
 
 	// Unsupported extension.
