@@ -121,16 +121,18 @@ type InitOptions struct {
 
 // InitReport summarizes the result of a repository initialization run.
 type InitReport struct {
-	TotalFiles        int
-	TotalSymbols      int
-	GitignoreUpdated  bool
-	HookStatus        string
-	HookMessage       string
-	HookManualNotice  string
-	AgentRulesCreated bool
-	AgentRulesExisted bool
-	AgentRulesSnippet string
-	HookGuide         string
+	TotalFiles            int
+	TotalSymbols          int
+	GitignoreUpdated      bool
+	GitignoreSkipped      bool
+	GitignoreManualNotice string
+	HookStatus            string
+	HookMessage           string
+	HookManualNotice      string
+	AgentRulesCreated     bool
+	AgentRulesExisted     bool
+	AgentRulesSnippet     string
+	HookGuide             string
 }
 
 // NormalizeSignature collapses all whitespace runs (including newlines, CR, tabs)

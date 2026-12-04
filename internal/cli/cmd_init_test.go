@@ -109,13 +109,23 @@ func TestInitCLIGitMixedLanguagesAndIdempotency(t *testing.T) {
 		t.Errorf("manifest version=%d files=%d, want 1/3", man.Version, len(man.Files))
 	}
 
-	// Verify .gitignore contains .shiori/.
-	giBytes, err := os.ReadFile(filepath.Join(repo, ".gitignore"))
+	// Verify .gitignore contains .shiori/ and has mode 0644 on Unix.
+	giPath := filepath.Join(repo, ".gitignore")
+	giBytes, err := os.ReadFile(giPath)
 	if err != nil {
 		t.Fatalf("read .gitignore: %v", err)
 	}
 	if string(giBytes) != ".shiori/\n" {
 		t.Errorf(".gitignore = %q, want %q", string(giBytes), ".shiori/\n")
+	}
+	if runtime.GOOS != "windows" {
+		giInfo, err := os.Stat(giPath)
+		if err != nil {
+			t.Fatalf("stat .gitignore: %v", err)
+		}
+		if perm := giInfo.Mode().Perm(); perm != 0o644 {
+			t.Errorf("new .gitignore mode = %o, want 0644", perm)
+		}
 	}
 
 	// Verify pre-commit hook exists in resolved hooks directory.
@@ -151,10 +161,16 @@ func TestInitCLIGitMixedLanguagesAndIdempotency(t *testing.T) {
 		}
 	}
 
-	// Add a custom line to pre-commit and re-run init to verify idempotency and non-destruction.
+	// Add a custom line to pre-commit with a non-default mode and re-run init
+	// to verify idempotency, non-destruction, and mode preservation.
 	customHook := "#!/bin/sh\necho custom-step\n" + index.HookMarkerStart + "\nold\n" + index.HookMarkerEnd + "\n"
-	if err := os.WriteFile(hookPath, []byte(customHook), 0o755); err != nil {
+	if err := os.WriteFile(hookPath, []byte(customHook), 0o750); err != nil {
 		t.Fatalf("write custom hook: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(hookPath, 0o750); err != nil {
+			t.Fatalf("chmod custom hook: %v", err)
+		}
 	}
 
 	stdout.Reset()
@@ -191,6 +207,15 @@ func TestInitCLIGitMixedLanguagesAndIdempotency(t *testing.T) {
 	}
 	if !strings.Contains(hookStr2, index.HookCommand) {
 		t.Errorf("hook command not updated:\n%s", hookStr2)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(hookPath)
+		if err != nil {
+			t.Fatalf("stat updated pre-commit: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o750 {
+			t.Errorf("updated pre-commit mode = %o, want preserved 0750", perm)
+		}
 	}
 }
 
@@ -390,6 +415,237 @@ func TestInitCLINonGitAndSkippedHookCases(t *testing.T) {
 		}
 		if !strings.Contains(stderr.String(), "shebang") || !strings.Contains(stderr.String(), index.HookCommand) {
 			t.Errorf("stderr should contain shebang skip reason and manual command, got:\n%s", stderr.String())
+		}
+	})
+
+	t.Run("symlinked pre-commit hook leaves link and target untouched", func(t *testing.T) {
+		if _, err := exec.LookPath("git"); err != nil {
+			t.Skip("git binary not found")
+		}
+		repo := t.TempDir()
+		isolateGitEnv(t, filepath.Dir(repo))
+		runGit(t, repo, "init")
+
+		targetPath := filepath.Join(repo, "scripts", "pre-commit")
+		original := []byte("#!/bin/sh\necho tracked-hook\n")
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+			t.Fatalf("mkdir scripts: %v", err)
+		}
+		if err := os.WriteFile(targetPath, original, 0o755); err != nil {
+			t.Fatalf("write target hook: %v", err)
+		}
+
+		gc := gitclient.New()
+		hooksDir, err := gc.HooksPath(repo)
+		if err != nil {
+			t.Fatalf("HooksPath: %v", err)
+		}
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			t.Fatalf("mkdir hooks: %v", err)
+		}
+		hookPath := filepath.Join(hooksDir, "pre-commit")
+		if err := os.Symlink(targetPath, hookPath); err != nil {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"init"}, Deps{
+			WorkDir: repo,
+			Stdout:  &stdout,
+			Stderr:  &stderr,
+		})
+		if code != apperr.ExitOK {
+			t.Fatalf("init failed: code=%d stderr=%s", code, stderr.String())
+		}
+
+		info, err := os.Lstat(hookPath)
+		if err != nil {
+			t.Fatalf("lstat pre-commit: %v", err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("pre-commit is no longer a symlink")
+		}
+		afterTarget, err := os.ReadFile(targetPath)
+		if err != nil {
+			t.Fatalf("read target hook: %v", err)
+		}
+		if !bytes.Equal(afterTarget, original) {
+			t.Errorf("symlink target was modified:\ngot:  %q\nwant: %q", string(afterTarget), string(original))
+		}
+		if !strings.Contains(stderr.String(), "symlink") || !strings.Contains(stderr.String(), index.HookCommand) {
+			t.Errorf("stderr should contain symlink skip reason and manual command, got:\n%s", stderr.String())
+		}
+	})
+
+	t.Run("broken symlink pre-commit hook does not create target", func(t *testing.T) {
+		if _, err := exec.LookPath("git"); err != nil {
+			t.Skip("git binary not found")
+		}
+		repo := t.TempDir()
+		outside := t.TempDir()
+		isolateGitEnv(t, filepath.Dir(repo))
+		runGit(t, repo, "init")
+
+		missingTarget := filepath.Join(outside, "should-not-be-created")
+		gc := gitclient.New()
+		hooksDir, err := gc.HooksPath(repo)
+		if err != nil {
+			t.Fatalf("HooksPath: %v", err)
+		}
+		if err := os.MkdirAll(hooksDir, 0o755); err != nil {
+			t.Fatalf("mkdir hooks: %v", err)
+		}
+		hookPath := filepath.Join(hooksDir, "pre-commit")
+		if err := os.Symlink(missingTarget, hookPath); err != nil {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"init"}, Deps{
+			WorkDir: repo,
+			Stdout:  &stdout,
+			Stderr:  &stderr,
+		})
+		if code != apperr.ExitOK {
+			t.Fatalf("init failed: code=%d stderr=%s", code, stderr.String())
+		}
+
+		if _, err := os.Lstat(missingTarget); !os.IsNotExist(err) {
+			t.Errorf("broken symlink target should not have been created, err=%v", err)
+		}
+		info, err := os.Lstat(hookPath)
+		if err != nil {
+			t.Fatalf("lstat pre-commit: %v", err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("pre-commit is no longer a symlink")
+		}
+		if !strings.Contains(stderr.String(), "symlink") || !strings.Contains(stderr.String(), index.HookCommand) {
+			t.Errorf("stderr should contain symlink skip reason and manual command, got:\n%s", stderr.String())
+		}
+	})
+}
+
+func TestInitCLIGitignorePermissionsAndSymlinks(t *testing.T) {
+	t.Run("existing 0644 .gitignore preserves mode after update", func(t *testing.T) {
+		dir := t.TempDir()
+		isolateGitEnv(t, filepath.Dir(dir))
+
+		giPath := filepath.Join(dir, ".gitignore")
+		if err := os.WriteFile(giPath, []byte("dist/\n"), 0o644); err != nil {
+			t.Fatalf("write .gitignore: %v", err)
+		}
+		if runtime.GOOS != "windows" {
+			if err := os.Chmod(giPath, 0o644); err != nil {
+				t.Fatalf("chmod .gitignore: %v", err)
+			}
+		}
+
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"init"}, Deps{
+			WorkDir: dir,
+			Stdout:  &stdout,
+			Stderr:  &stderr,
+		})
+		if code != apperr.ExitOK {
+			t.Fatalf("init failed: code=%d stderr=%s", code, stderr.String())
+		}
+
+		got, err := os.ReadFile(giPath)
+		if err != nil {
+			t.Fatalf("read .gitignore: %v", err)
+		}
+		if string(got) != "dist/\n.shiori/\n" {
+			t.Errorf(".gitignore = %q, want %q", string(got), "dist/\n.shiori/\n")
+		}
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(giPath)
+			if err != nil {
+				t.Fatalf("stat .gitignore: %v", err)
+			}
+			if perm := info.Mode().Perm(); perm != 0o644 {
+				t.Errorf("updated .gitignore mode = %o, want preserved 0644", perm)
+			}
+		}
+	})
+
+	t.Run("symlinked .gitignore leaves link and target untouched", func(t *testing.T) {
+		dir := t.TempDir()
+		outside := t.TempDir()
+		isolateGitEnv(t, filepath.Dir(dir))
+
+		targetPath := filepath.Join(outside, "dotfiles-gitignore")
+		original := []byte("dist/\n")
+		if err := os.WriteFile(targetPath, original, 0o644); err != nil {
+			t.Fatalf("write target gitignore: %v", err)
+		}
+		giPath := filepath.Join(dir, ".gitignore")
+		if err := os.Symlink(targetPath, giPath); err != nil {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"init"}, Deps{
+			WorkDir: dir,
+			Stdout:  &stdout,
+			Stderr:  &stderr,
+		})
+		if code != apperr.ExitOK {
+			t.Fatalf("init failed: code=%d stderr=%s", code, stderr.String())
+		}
+
+		info, err := os.Lstat(giPath)
+		if err != nil {
+			t.Fatalf("lstat .gitignore: %v", err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf(".gitignore is no longer a symlink")
+		}
+		afterTarget, err := os.ReadFile(targetPath)
+		if err != nil {
+			t.Fatalf("read target gitignore: %v", err)
+		}
+		if !bytes.Equal(afterTarget, original) {
+			t.Errorf("symlink target was modified:\ngot:  %q\nwant: %q", string(afterTarget), string(original))
+		}
+		if !strings.Contains(stderr.String(), "symlink") || !strings.Contains(stderr.String(), ".shiori/") {
+			t.Errorf("stderr should contain symlink skip reason and .shiori/ guidance, got:\n%s", stderr.String())
+		}
+	})
+
+	t.Run("broken symlink .gitignore does not create target", func(t *testing.T) {
+		dir := t.TempDir()
+		outside := t.TempDir()
+		isolateGitEnv(t, filepath.Dir(dir))
+
+		missingTarget := filepath.Join(outside, "missing-gitignore")
+		giPath := filepath.Join(dir, ".gitignore")
+		if err := os.Symlink(missingTarget, giPath); err != nil {
+			t.Skipf("os.Symlink unavailable: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"init"}, Deps{
+			WorkDir: dir,
+			Stdout:  &stdout,
+			Stderr:  &stderr,
+		})
+		if code != apperr.ExitOK {
+			t.Fatalf("init failed: code=%d stderr=%s", code, stderr.String())
+		}
+
+		if _, err := os.Lstat(missingTarget); !os.IsNotExist(err) {
+			t.Errorf("broken symlink target should not have been created, err=%v", err)
+		}
+		info, err := os.Lstat(giPath)
+		if err != nil {
+			t.Fatalf("lstat .gitignore: %v", err)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			t.Errorf(".gitignore is no longer a symlink")
+		}
+		if !strings.Contains(stderr.String(), "symlink") || !strings.Contains(stderr.String(), ".shiori/") {
+			t.Errorf("stderr should contain symlink skip reason and .shiori/ guidance, got:\n%s", stderr.String())
 		}
 	})
 }

@@ -2,6 +2,7 @@ package osfs
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,10 +50,21 @@ func CountLines(data []byte) int {
 // with a 10ms interval via sleeper. On final failure, the temporary file is
 // removed and E_IO_FAILURE is returned.
 func WriteFileAtomic(path string, data []byte, sleeper clock.Sleeper) error {
-	return writeFileAtomic(path, data, sleeper, os.Rename)
+	return writeFileAtomicWithMode(path, data, 0, sleeper, os.Rename)
+}
+
+// WriteFileAtomicWithMode behaves like WriteFileAtomic and applies perm to the
+// temporary file before renaming it into place so the target atomically receives
+// the requested permissions without a non-executable window.
+func WriteFileAtomicWithMode(path string, data []byte, perm fs.FileMode, sleeper clock.Sleeper) error {
+	return writeFileAtomicWithMode(path, data, perm, sleeper, os.Rename)
 }
 
 func writeFileAtomic(path string, data []byte, sleeper clock.Sleeper, renameFn func(oldpath, newpath string) error) error {
+	return writeFileAtomicWithMode(path, data, 0, sleeper, renameFn)
+}
+
+func writeFileAtomicWithMode(path string, data []byte, perm fs.FileMode, sleeper clock.Sleeper, renameFn func(oldpath, newpath string) error) error {
 	if sleeper == nil {
 		sleeper = clock.RealSleeper{}
 	}
@@ -85,6 +97,12 @@ func writeFileAtomic(path string, data []byte, sleeper clock.Sleeper, renameFn f
 	if err := f.Close(); err != nil {
 		cleanup()
 		return apperr.IOFailure("close temp file for "+path, err)
+	}
+	if perm != 0 {
+		if err := os.Chmod(tmpPath, perm); err != nil {
+			cleanup()
+			return apperr.IOFailure("chmod temp file for "+path, err)
+		}
 	}
 
 	var lastErr error

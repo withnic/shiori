@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -71,6 +72,33 @@ func TestWriteFileAtomicSuccess(t *testing.T) {
 	}
 	if len(entries) != 1 || entries[0].Name() != "index.tsv" {
 		t.Errorf("unexpected directory entries: %v", entries)
+	}
+}
+
+func TestWriteFileAtomicWithMode(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "pre-commit")
+
+	want := []byte("#!/bin/sh\necho ok\n")
+	if err := WriteFileAtomicWithMode(target, want, 0o755, clock.NoopSleeper{}); err != nil {
+		t.Fatalf("WriteFileAtomicWithMode failed: %v", err)
+	}
+
+	got, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("content = %q, want %q", got, want)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(target)
+		if err != nil {
+			t.Fatalf("Stat failed: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0o755 {
+			t.Errorf("mode = %o, want 0755", perm)
+		}
 	}
 }
 

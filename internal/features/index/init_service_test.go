@@ -15,11 +15,13 @@ type mockInitRepo struct {
 
 	gitignoreData       []byte
 	gitignoreExists     bool
+	gitignoreIsSymlink  bool
 	gitignoreWriteCount int
 
 	configuredHooksPath string
 	hookData            []byte
 	hookExists          bool
+	hookIsSymlink       bool
 	hookWriteCount      int
 	hookCreatedNew      bool
 
@@ -40,13 +42,16 @@ func (r *mockInitRepo) EnsureShioriDir() error {
 	return nil
 }
 
-func (r *mockInitRepo) ReadGitignore() ([]byte, bool, error) {
+func (r *mockInitRepo) ReadGitignore() ([]byte, bool, bool, error) {
+	if r.gitignoreIsSymlink {
+		return nil, true, true, nil
+	}
 	if !r.gitignoreExists {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	cp := make([]byte, len(r.gitignoreData))
 	copy(cp, r.gitignoreData)
-	return cp, true, nil
+	return cp, true, false, nil
 }
 
 func (r *mockInitRepo) WriteGitignore(data []byte) error {
@@ -63,13 +68,16 @@ func (r *mockInitRepo) GitHooksStatus(_ context.Context) (bool, string, error) {
 	return true, r.configuredHooksPath, nil
 }
 
-func (r *mockInitRepo) ReadPreCommitHook(_ context.Context) ([]byte, bool, error) {
+func (r *mockInitRepo) ReadPreCommitHook(_ context.Context) ([]byte, bool, bool, error) {
+	if r.hookIsSymlink {
+		return nil, true, true, nil
+	}
 	if !r.hookExists {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 	cp := make([]byte, len(r.hookData))
 	copy(cp, r.hookData)
-	return cp, true, nil
+	return cp, true, false, nil
 }
 
 func (r *mockInitRepo) WritePreCommitHook(_ context.Context, data []byte, createNew bool) error {
@@ -386,6 +394,86 @@ func TestInitServiceScenarios(t *testing.T) {
 		}
 		if string(repo.agentRulesData) != custom {
 			t.Errorf("AGENTS.md was overwritten: %q", string(repo.agentRulesData))
+		}
+	})
+
+	t.Run("symlink pre-commit hook is skipped without writing and emits manual notice", func(t *testing.T) {
+		repo := newMockInitRepo()
+		repo.isGit = true
+		repo.hookIsSymlink = true
+		repo.files["main.go"] = mockFile{
+			content: []byte("package main\nfunc Hello() {}\n"),
+			mtime:   now.Add(-time.Minute).UnixNano(),
+		}
+
+		syncSvc := NewSyncService(repo, NewParserRegistry(), clock.NewFakeClock(now))
+		initSvc := NewInitService(repo, syncSvc)
+
+		report, err := initSvc.Init(context.Background(), InitOptions{})
+		if err != nil {
+			t.Fatalf("Init error: %v", err)
+		}
+		if report.HookStatus != HookStatusSkipped {
+			t.Errorf("HookStatus = %q, want skipped", report.HookStatus)
+		}
+		if repo.hookWriteCount != 0 {
+			t.Errorf("hookWriteCount = %d, want 0", repo.hookWriteCount)
+		}
+		if !strings.Contains(report.HookManualNotice, "symlink") || !strings.Contains(report.HookManualNotice, HookCommand) {
+			t.Errorf("HookManualNotice = %q, want symlink reason and manual command", report.HookManualNotice)
+		}
+	})
+
+	t.Run("symlink .gitignore is skipped without writing and emits manual notice", func(t *testing.T) {
+		repo := newMockInitRepo()
+		repo.isGit = true
+		repo.gitignoreIsSymlink = true
+		repo.files["main.go"] = mockFile{
+			content: []byte("package main\nfunc Hello() {}\n"),
+			mtime:   now.Add(-time.Minute).UnixNano(),
+		}
+
+		syncSvc := NewSyncService(repo, NewParserRegistry(), clock.NewFakeClock(now))
+		initSvc := NewInitService(repo, syncSvc)
+
+		report, err := initSvc.Init(context.Background(), InitOptions{})
+		if err != nil {
+			t.Fatalf("Init error: %v", err)
+		}
+		if report.GitignoreUpdated || !report.GitignoreSkipped {
+			t.Errorf("GitignoreUpdated=%v GitignoreSkipped=%v, want false/true", report.GitignoreUpdated, report.GitignoreSkipped)
+		}
+		if repo.gitignoreWriteCount != 0 {
+			t.Errorf("gitignoreWriteCount = %d, want 0", repo.gitignoreWriteCount)
+		}
+		if !strings.Contains(report.GitignoreManualNotice, "symlink") || !strings.Contains(report.GitignoreManualNotice, ".shiori/") {
+			t.Errorf("GitignoreManualNotice = %q, want symlink reason and .shiori/ guidance", report.GitignoreManualNotice)
+		}
+	})
+
+	t.Run("re-running init with identical hook content skips rewrite", func(t *testing.T) {
+		repo := newMockInitRepo()
+		repo.isGit = true
+
+		syncSvc := NewSyncService(repo, NewParserRegistry(), clock.NewFakeClock(now))
+		initSvc := NewInitService(repo, syncSvc)
+
+		if _, err := initSvc.Init(context.Background(), InitOptions{}); err != nil {
+			t.Fatalf("first Init error: %v", err)
+		}
+		if repo.hookWriteCount != 1 {
+			t.Fatalf("hookWriteCount after first init = %d, want 1", repo.hookWriteCount)
+		}
+
+		rep2, err := initSvc.Init(context.Background(), InitOptions{})
+		if err != nil {
+			t.Fatalf("second Init error: %v", err)
+		}
+		if repo.hookWriteCount != 1 {
+			t.Errorf("hookWriteCount after second init = %d, want 1 (no unnecessary rewrite)", repo.hookWriteCount)
+		}
+		if rep2.HookMessage != "already registered" {
+			t.Errorf("HookMessage = %q, want %q", rep2.HookMessage, "already registered")
 		}
 	})
 }

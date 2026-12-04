@@ -337,14 +337,49 @@ func (r *FSRepository) EnsureShioriDir() error {
 	return nil
 }
 
-// ReadGitignore reads the root .gitignore file if it exists.
-func (r *FSRepository) ReadGitignore() ([]byte, bool, error) {
-	return readOptionalFile(filepath.Join(r.repoRoot, gitignoreFileName))
+// ReadGitignore inspects and reads the root .gitignore file if it exists.
+// Symlinks (including broken ones) are detected via Lstat without following them and
+// reported with isSymlink=true so Core can skip modification safely.
+func (r *FSRepository) ReadGitignore() ([]byte, bool, bool, error) {
+	giPath := filepath.Join(r.repoRoot, gitignoreFileName)
+	lstatFn := r.lstat
+	if lstatFn == nil {
+		lstatFn = os.Lstat
+	}
+	info, err := lstatFn(giPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, apperr.IOFailure("lstat "+giPath, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, true, true, nil
+	}
+	data, exists, readErr := readOptionalFile(giPath)
+	return data, exists, false, readErr
 }
 
 // WriteGitignore atomically writes the root .gitignore file.
+// Newly created files are assigned mode 0644; existing regular files preserve their mode.
+// Symlinks are never overwritten.
 func (r *FSRepository) WriteGitignore(data []byte) error {
-	return osfs.WriteFileAtomic(filepath.Join(r.repoRoot, gitignoreFileName), data, r.sleeper)
+	giPath := filepath.Join(r.repoRoot, gitignoreFileName)
+	lstatFn := r.lstat
+	if lstatFn == nil {
+		lstatFn = os.Lstat
+	}
+	perm := fs.FileMode(0o644)
+	info, lstatErr := lstatFn(giPath)
+	if lstatErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return apperr.IOFailure("refuse to overwrite symlink "+giPath, errors.New(".gitignore is a symlink"))
+		}
+		perm = info.Mode().Perm()
+	} else if !errors.Is(lstatErr, os.ErrNotExist) {
+		return apperr.IOFailure("lstat "+giPath, lstatErr)
+	}
+	return osfs.WriteFileAtomicWithMode(giPath, data, perm, r.sleeper)
 }
 
 // GitHooksStatus checks whether the repository is a Git work tree and returns
@@ -369,20 +404,39 @@ func (r *FSRepository) GitHooksStatus(ctx context.Context) (bool, string, error)
 	return true, configured, nil
 }
 
-// ReadPreCommitHook reads the pre-commit hook file from the Git hooks directory.
-func (r *FSRepository) ReadPreCommitHook(ctx context.Context) ([]byte, bool, error) {
+// ReadPreCommitHook inspects and reads the pre-commit hook file from the Git hooks directory.
+// Symlinks (including broken ones) are detected via Lstat without following them and
+// reported with isSymlink=true so Core can skip modification safely.
+func (r *FSRepository) ReadPreCommitHook(ctx context.Context) ([]byte, bool, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	hooksDir, err := r.git.HooksPath(r.repoRoot)
 	if err != nil {
-		return nil, false, apperr.IOFailure("resolve git hooks path", err)
+		return nil, false, false, apperr.IOFailure("resolve git hooks path", err)
 	}
-	return readOptionalFile(filepath.Join(hooksDir, preCommitHookName))
+	hookPath := filepath.Join(hooksDir, preCommitHookName)
+	lstatFn := r.lstat
+	if lstatFn == nil {
+		lstatFn = os.Lstat
+	}
+	info, err := lstatFn(hookPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, false, nil
+		}
+		return nil, false, false, apperr.IOFailure("lstat "+hookPath, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, true, true, nil
+	}
+	data, exists, readErr := readOptionalFile(hookPath)
+	return data, exists, false, readErr
 }
 
-// WritePreCommitHook writes the pre-commit hook file in the Git hooks directory.
-// Newly created hooks are assigned mode 0755; existing hooks preserve their mode.
+// WritePreCommitHook atomically writes the pre-commit hook file in the Git hooks directory.
+// Newly created hooks are assigned mode 0755; existing regular hooks preserve their mode.
+// Symlinks are never overwritten.
 func (r *FSRepository) WritePreCommitHook(ctx context.Context, data []byte, createNew bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -395,21 +449,23 @@ func (r *FSRepository) WritePreCommitHook(ctx context.Context, data []byte, crea
 		return apperr.IOFailure("create hooks directory "+hooksDir, err)
 	}
 	hookPath := filepath.Join(hooksDir, preCommitHookName)
+	lstatFn := r.lstat
+	if lstatFn == nil {
+		lstatFn = os.Lstat
+	}
 	perm := fs.FileMode(0o755)
-	if !createNew {
-		if info, statErr := os.Stat(hookPath); statErr == nil {
+	info, lstatErr := lstatFn(hookPath)
+	if lstatErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return apperr.IOFailure("refuse to overwrite symlink "+hookPath, errors.New("pre-commit hook is a symlink"))
+		}
+		if !createNew {
 			perm = info.Mode().Perm()
 		}
+	} else if !errors.Is(lstatErr, os.ErrNotExist) {
+		return apperr.IOFailure("lstat "+hookPath, lstatErr)
 	}
-	if err := os.WriteFile(hookPath, data, perm); err != nil {
-		return apperr.IOFailure("write "+hookPath, err)
-	}
-	if createNew {
-		if err := os.Chmod(hookPath, 0o755); err != nil {
-			return apperr.IOFailure("chmod "+hookPath, err)
-		}
-	}
-	return nil
+	return osfs.WriteFileAtomicWithMode(hookPath, data, perm, r.sleeper)
 }
 
 // CreateAgentRulesIfNotExist creates AGENTS.md exclusively using O_CREATE|O_EXCL.

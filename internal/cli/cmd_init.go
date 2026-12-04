@@ -48,12 +48,17 @@ func runInit(args []string, deps Deps) error {
 		return err
 	}
 
+	if report.GitignoreManualNotice != "" {
+		fmt.Fprintln(deps.Stderr, report.GitignoreManualNotice)
+	}
 	if report.HookManualNotice != "" {
 		fmt.Fprintln(deps.Stderr, report.HookManualNotice)
 	}
 
 	gitignoreState := "already registered"
-	if report.GitignoreUpdated {
+	if report.GitignoreSkipped {
+		gitignoreState = "skipped (existing .gitignore is a symlink)"
+	} else if report.GitignoreUpdated {
 		gitignoreState = "updated"
 	}
 

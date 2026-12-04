@@ -1,6 +1,7 @@
 package index
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -600,10 +601,10 @@ const (
 // InitRepository abstracts filesystem and Git I/O required by InitService.
 type InitRepository interface {
 	EnsureShioriDir() error
-	ReadGitignore() (data []byte, exists bool, err error)
+	ReadGitignore() (data []byte, exists bool, isSymlink bool, err error)
 	WriteGitignore(data []byte) error
 	GitHooksStatus(ctx context.Context) (isGit bool, configuredHooksPath string, err error)
-	ReadPreCommitHook(ctx context.Context) (data []byte, exists bool, err error)
+	ReadPreCommitHook(ctx context.Context) (data []byte, exists bool, isSymlink bool, err error)
 	WritePreCommitHook(ctx context.Context, data []byte, createNew bool) error
 	CreateAgentRulesIfNotExist(data []byte) (created bool, err error)
 }
@@ -629,6 +630,28 @@ func (s *InitService) Init(ctx context.Context, opts InitOptions) (InitReport, e
 	if err := ctx.Err(); err != nil {
 		return InitReport{}, err
 	}
+
+	report := InitReport{
+		AgentRulesSnippet: AgentRulesSnippet(),
+		HookGuide:         HookIntegrationGuide(),
+	}
+
+	// Update .gitignore before creating .shiori/ so a write failure never leaves
+	// an untracked .shiori/ directory behind without an ignore rule.
+	giData, giExists, giIsSymlink, err := s.repo.ReadGitignore()
+	if err != nil {
+		return InitReport{}, err
+	}
+	if giIsSymlink {
+		report.GitignoreSkipped = true
+		report.GitignoreManualNotice = formatManualGitignoreNotice("existing .gitignore is a symlink")
+	} else if nextGI, changed := UpdateGitignoreContent(giData, giExists); changed {
+		if err := s.repo.WriteGitignore(nextGI); err != nil {
+			return InitReport{}, err
+		}
+		report.GitignoreUpdated = true
+	}
+
 	if err := s.repo.EnsureShioriDir(); err != nil {
 		return InitReport{}, err
 	}
@@ -637,25 +660,8 @@ func (s *InitService) Init(ctx context.Context, opts InitOptions) (InitReport, e
 	if err != nil {
 		return InitReport{}, err
 	}
-
-	report := InitReport{
-		TotalFiles:        syncReport.TotalFiles,
-		TotalSymbols:      syncReport.TotalSymbols,
-		AgentRulesSnippet: AgentRulesSnippet(),
-		HookGuide:         HookIntegrationGuide(),
-	}
-
-	// Update .gitignore if .shiori/ is not already registered.
-	giData, giExists, err := s.repo.ReadGitignore()
-	if err != nil {
-		return InitReport{}, err
-	}
-	if nextGI, changed := UpdateGitignoreContent(giData, giExists); changed {
-		if err := s.repo.WriteGitignore(nextGI); err != nil {
-			return InitReport{}, err
-		}
-		report.GitignoreUpdated = true
-	}
+	report.TotalFiles = syncReport.TotalFiles
+	report.TotalSymbols = syncReport.TotalSymbols
 
 	// Register pre-commit hook if inside a Git repo and safe to modify.
 	isGit, configuredHooksPath, err := s.repo.GitHooksStatus(ctx)
@@ -673,24 +679,34 @@ func (s *InitService) Init(ctx context.Context, opts InitOptions) (InitReport, e
 			fmt.Sprintf("core.hooksPath is configured (%s); skipping automatic pre-commit hook registration", configuredHooksPath),
 		)
 	default:
-		hookData, hookExists, err := s.repo.ReadPreCommitHook(ctx)
+		hookData, hookExists, hookIsSymlink, err := s.repo.ReadPreCommitHook(ctx)
 		if err != nil {
 			return InitReport{}, err
 		}
-		nextHook, status, skipReason := UpdatePreCommitHookContent(hookData, hookExists)
-		if status == HookStatusSkipped {
+		if hookIsSymlink {
+			reason := "existing pre-commit hook is a symlink"
 			report.HookStatus = HookStatusSkipped
-			report.HookMessage = fmt.Sprintf("skipped (%s)", skipReason)
-			report.HookManualNotice = formatManualHookNotice(skipReason)
+			report.HookMessage = fmt.Sprintf("skipped (%s)", reason)
+			report.HookManualNotice = formatManualHookNotice(reason)
 		} else {
-			if err := s.repo.WritePreCommitHook(ctx, nextHook, !hookExists); err != nil {
-				return InitReport{}, err
-			}
-			report.HookStatus = status
-			if status == HookStatusInstalled {
-				report.HookMessage = "installed pre-commit hook"
+			nextHook, status, skipReason := UpdatePreCommitHookContent(hookData, hookExists)
+			if status == HookStatusSkipped {
+				report.HookStatus = HookStatusSkipped
+				report.HookMessage = fmt.Sprintf("skipped (%s)", skipReason)
+				report.HookManualNotice = formatManualHookNotice(skipReason)
+			} else if hookExists && bytes.Equal(nextHook, hookData) {
+				report.HookStatus = status
+				report.HookMessage = "already registered"
 			} else {
-				report.HookMessage = "updated pre-commit hook"
+				if err := s.repo.WritePreCommitHook(ctx, nextHook, !hookExists); err != nil {
+					return InitReport{}, err
+				}
+				report.HookStatus = status
+				if status == HookStatusInstalled {
+					report.HookMessage = "installed pre-commit hook"
+				} else {
+					report.HookMessage = "updated pre-commit hook"
+				}
 			}
 		}
 	}
@@ -845,6 +861,15 @@ func isPOSIXShellName(name string) bool {
 	default:
 		return false
 	}
+}
+
+func formatManualGitignoreNotice(reason string) string {
+	return fmt.Sprintf(
+		"shiori: .gitignore skipped: %s\n"+
+			"To ignore shiori's index directory manually, add the following line to your .gitignore:\n"+
+			"  .shiori/",
+		reason,
+	)
 }
 
 func formatManualHookNotice(reason string) string {

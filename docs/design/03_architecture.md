@@ -214,8 +214,9 @@ CGO（Tree-sitter）に依存しない決定論的字句＆ブレース深度パ
    * すべての Git コマンドに `context.WithTimeout(..., 2*time.Second)` を付与する。シェルを介さず固定の引数で実行し、環境変数 `GIT_OPTIONAL_LOCKS=0` を付けて利用者の Git 操作と `.git/index.lock` を奪い合わないようにする。
    * 使うコマンド: `git rev-parse --show-toplevel`、`git rev-parse --git-path hooks`、`git config --get core.hooksPath`、`git diff --cached --name-only --no-renames -z`。
    * サブディレクトリ実行時は 02 §1 の解決順でリポジトリルートを解決する。非 Git 環境・`git` 未インストールでもパニックせず、非 Git 状態を返してディレクトリ走査へフォールバックする。
-6. **Hook の非ブロッキング・非破壊保証**:
-   * フックディレクトリは `git rev-parse --git-path hooks` で解決する。`core.hooksPath` 設定時・`sh` 系以外のシバンを持つ既存フックには書き込まず、手動手順を出す（02 §4.2）。
+6. **Hook・`.gitignore` の非ブロッキング・非破壊保証**:
+   * フックディレクトリは `git rev-parse --git-path hooks` で解決する。`core.hooksPath` 設定時・シンボリックリンクの `pre-commit`（壊れたリンク含む）・`sh` 系以外のシバンを持つ既存フックには書き込まず、手動手順を出す（02 §4.2）。既存フックの更新は元の権限を維持した一時ファイル経由のアトミック置換で行い、中断による既存フックの破損を防ぐ。
+   * `.gitignore` も同様に、シンボリックリンク（壊れたリンク含む）の場合は書き込まず `stderr` に手動追記を案内し、通常ファイルの更新は元の権限を維持した（新規作成時は `0644`）一時ファイル経由のアトミック置換で行う。
    * 追記する行は `command -v shiori >/dev/null 2>&1 && shiori sync --staged || true` とし、`shiori` 未配置環境でも `git commit` を止めない。
    * エージェント完了フックの案内は常に終了コード `0` で終わる形にする（Claude Code `Stop` は終了コード `2` をブロック扱いにする）。
 
