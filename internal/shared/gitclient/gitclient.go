@@ -93,12 +93,12 @@ func isNotGitStderr(stderr []byte) bool {
 
 // ShowToplevel returns the repository top-level directory as a clean OS path.
 func (c *Client) ShowToplevel(dir string) (string, error) {
-	stdout, stderr, code, err := c.run(dir, "rev-parse", "--show-toplevel")
+	stdout, stderr, _, err := c.run(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		if errors.Is(err, ErrGitUnavailable) {
 			return "", err
 		}
-		if code == 128 || isNotGitStderr(stderr) {
+		if isNotGitStderr(stderr) {
 			return "", ErrNotGitRepo
 		}
 		return "", fmt.Errorf("git rev-parse --show-toplevel: %w (%s)", err, strings.TrimSpace(string(stderr)))
@@ -113,12 +113,12 @@ func (c *Client) ShowToplevel(dir string) (string, error) {
 // HooksPath returns the absolute path to the Git hooks directory resolved via
 // "git rev-parse --git-path hooks".
 func (c *Client) HooksPath(dir string) (string, error) {
-	stdout, stderr, code, err := c.run(dir, "rev-parse", "--git-path", "hooks")
+	stdout, stderr, _, err := c.run(dir, "rev-parse", "--git-path", "hooks")
 	if err != nil {
 		if errors.Is(err, ErrGitUnavailable) {
 			return "", err
 		}
-		if code == 128 || isNotGitStderr(stderr) {
+		if isNotGitStderr(stderr) {
 			return "", ErrNotGitRepo
 		}
 		return "", fmt.Errorf("git rev-parse --git-path hooks: %w (%s)", err, strings.TrimSpace(string(stderr)))
@@ -149,7 +149,7 @@ func (c *Client) ConfiguredHooksPath(dir string) (string, error) {
 		if code == 1 {
 			return "", nil
 		}
-		if code == 128 || isNotGitStderr(stderr) {
+		if isNotGitStderr(stderr) {
 			return "", ErrNotGitRepo
 		}
 		return "", fmt.Errorf("git config --get core.hooksPath: %w (%s)", err, strings.TrimSpace(string(stderr)))
@@ -165,7 +165,7 @@ func (c *Client) StagedPaths(dir string) ([]string, error) {
 		if errors.Is(err, ErrGitUnavailable) {
 			return nil, err
 		}
-		if code == 128 || isNotGitStderr(stderr) {
+		if isNotGitStderr(stderr) {
 			return nil, ErrNotGitRepo
 		}
 		if code == 129 && strings.Contains(string(stderr), "--no-index") {

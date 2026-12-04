@@ -50,6 +50,7 @@ func TestParseInterspersedDoubleDash(t *testing.T) {
 		args    []string
 		wantPos []string
 		wantFlg string
+		wantLim int
 	}{
 		{
 			name:    "leading double dash",
@@ -69,13 +70,22 @@ func TestParseInterspersedDoubleDash(t *testing.T) {
 			wantPos: []string{"first", "-x", "second"},
 			wantFlg: "",
 		},
+		{
+			name:    "double dash used as string flag value",
+			args:    []string{"--lang", "--", "x", "--limit", "5"},
+			wantPos: []string{"x"},
+			wantFlg: "--",
+			wantLim: 5,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := flag.NewFlagSet("test", flag.ContinueOnError)
 			var lang string
+			var limit int
 			fs.StringVar(&lang, "lang", "", "")
+			fs.IntVar(&limit, "limit", 0, "")
 			var stderr bytes.Buffer
 			pos, err := ParseInterspersed(fs, tc.args, &stderr)
 			if err != nil {
@@ -83,6 +93,9 @@ func TestParseInterspersedDoubleDash(t *testing.T) {
 			}
 			if lang != tc.wantFlg {
 				t.Errorf("lang = %q, want %q", lang, tc.wantFlg)
+			}
+			if limit != tc.wantLim {
+				t.Errorf("limit = %d, want %d", limit, tc.wantLim)
 			}
 			if !reflect.DeepEqual(pos, tc.wantPos) {
 				t.Errorf("pos = %v, want %v", pos, tc.wantPos)
@@ -183,6 +196,20 @@ func TestRunHelpVersionAndErrors(t *testing.T) {
 		}
 		if !strings.Contains(stderr.String(), "E_INVALID_ARGS:") {
 			t.Errorf("stderr = %q, want E_INVALID_ARGS", stderr.String())
+		}
+	})
+
+	t.Run("subcommand help writes only to stdout", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"find", "-h"}, Deps{Stdout: &stdout, Stderr: &stderr})
+		if code != apperr.ExitOK {
+			t.Errorf("Run(find -h) = %d, want 0", code)
+		}
+		if !strings.Contains(stdout.String(), "Usage: shiori") {
+			t.Errorf("stdout missing usage: %q", stdout.String())
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("expected empty stderr on subcommand -h, got %q", stderr.String())
 		}
 	})
 

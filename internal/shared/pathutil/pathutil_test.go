@@ -148,9 +148,14 @@ func TestResolveRepoRootShioriDirMarkerAndFallback(t *testing.T) {
 	want, _ := filepath.EvalSymlinks(repo)
 	assertSamePath(t, got, want)
 
-	// Case 2: Non-Git fallback to workDir itself.
-	plain := t.TempDir()
-	gotPlain, err := ResolveRepoRoot(plain, noGit)
+	// Case 2: Non-Git fallback to workDir itself (bounded at temp outer dir so
+	// ambient .git/.shiori in parent directories cannot affect the test).
+	outer := t.TempDir()
+	plain := filepath.Join(outer, "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gotPlain, err := resolveRepoRootWithCeiling(plain, noGit, outer)
 	if err != nil {
 		t.Fatalf("ResolveRepoRoot (fallback): %v", err)
 	}

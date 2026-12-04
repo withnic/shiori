@@ -12,16 +12,16 @@
 ---
 
 ## 1. 基盤・アーキテクチャ・セキュリティ境界
-- [ ] `go.mod` が `go 1.23` ディレクティブ・外部依存ゼロ（標準ライブラリのみ）で構成され、`go build ./cmd/shiori` が通る
-- [ ] `internal/archtest/arch_test.go` が `03_architecture.md` §2 のルール（Core 禁止 import〔`osfs`・`gitclient`・`pathutil` 含む〕・標準出力禁止、Presentation 禁止 import）を検査し、全フェーズで通過する
-- [ ] `internal/cli` がフラグと位置引数を任意の順序で受け付け（`--` 対応）、未知のサブコマンド・フラグを `E_INVALID_ARGS` にし、`--help`（終了コード `0`）・`--version` に対応する
-- [ ] `internal/cli` の `Run(args, Deps)` が `WorkDir`・`Stdout`・`Stderr`・`Clock`・`Sleeper` の注入を受け、テストが `os.Chdir` や実時間待ちなしで CLI を検証できる
-- [ ] `internal/shared/apperr` で統一終了コード（`0`〜`5`）と構造化エラーコード（`E_INVALID_ARGS` 〜 `E_IO_FAILURE`）が実装されている
-- [ ] `internal/shared/clock` の `FakeClock` が `Sleep(d)` で `Now()` を進め、ロック待ちのテストが実時間を待たずに終わる
-- [ ] `internal/shared/pathutil` でリポジトリルート解決（サブディレクトリ・`.git` ファイル〔worktree〕・非 Git フォールバック）、POSIX 正規化、パストラバーサルおよびシンボリックリンク脱出防御、保護パス（`.git/`, `.shiori/`, `.env`, `.env.*`。大文字小文字無視・末尾 `.` 除去・実パスにも適用）拒否、Windows の UNC・別ドライブ・代替データストリーム拒否が動作する
+- [x] `go.mod` が `go 1.23` ディレクティブ・外部依存ゼロ（標準ライブラリのみ）で構成され、`go build ./cmd/shiori` が通る
+- [x] `internal/archtest/arch_test.go` が `03_architecture.md` §2 のルール（Core 禁止 import〔`osfs`・`gitclient`・`pathutil` 含む〕・標準出力禁止、Presentation 禁止 import）を検査し、全フェーズで通過する
+- [x] `internal/cli` がフラグと位置引数を任意の順序で受け付け（`--` 対応）、未知のサブコマンド・フラグを `E_INVALID_ARGS` にし、`--help`（終了コード `0`）・`--version` に対応する
+- [x] `internal/cli` の `Run(args, Deps)` が `WorkDir`・`Stdout`・`Stderr`・`Clock`・`Sleeper` の注入を受け、テストが `os.Chdir` や実時間待ちなしで CLI を検証できる
+- [x] `internal/shared/apperr` で統一終了コード（`0`〜`5`）と構造化エラーコード（`E_INVALID_ARGS` 〜 `E_IO_FAILURE`）が実装されている
+- [x] `internal/shared/clock` の `FakeClock` が `Sleep(d)` で `Now()` を進め、ロック待ちのテストが実時間を待たずに終わる
+- [x] `internal/shared/pathutil` でリポジトリルート解決（サブディレクトリ・`.git` ファイル〔worktree〕・非 Git フォールバック）、POSIX 正規化、パストラバーサルおよびシンボリックリンク脱出防御、保護パス（`.git/`, `.shiori/`, `.env`, `.env.*`。大文字小文字無視・末尾 `.` 除去・実パスにも適用）拒否、Windows の UNC・別ドライブ・代替データストリーム拒否が動作する
 - [ ] `internal/shared/osfs` でアトミック書込（Windows 共有違反リトライ最大 10 回）、CRLF 正規化・総行数（02 §1 の定義）、`.shiori/index.lock`（`O_CREATE|O_EXCL`・待機 3 秒・stale 回収 10 秒・削除前の再確認）が動作する
 - [ ] `internal/shared/ignore` でルートとサブディレクトリの `.gitignore`・標準ノイズ除外・異常ファイル（0B / >1MB / バイナリ / 先頭 5 行平均 >500 文字 minified）スキップが動作し、否定パターンで保護パス・除外ディレクトリを再包含しない
-- [ ] `internal/shared/gitclient` が 2 秒タイムアウト・`GIT_OPTIONAL_LOCKS=0` で固定コマンドを実行し、`git` 未インストール・非 Git でもパニックしない
+- [x] `internal/shared/gitclient` が 2 秒タイムアウト・`GIT_OPTIONAL_LOCKS=0` で固定コマンドを実行し、`git` 未インストール・非 Git でもパニックしない
 
 ## 2. 言語別パーサー（Go / TypeScript(JS) / Rust）
 - [ ] Go パーサーが `func`, `method`, `struct`, `interface`, `type`, `const`, `var` の正確な `StartLine`〜`EndLine` と 03 §4.1 のシグネチャ（正規化済み・`...` 込み 160 文字以内）を抽出する（部分構文エラー耐性あり）

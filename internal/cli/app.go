@@ -76,6 +76,7 @@ func Run(args []string, deps Deps) int {
 
 func runStub(name string, args []string, deps Deps) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.Usage = func() {}
 	if _, err := ParseInterspersed(fs, args, deps.Stderr); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			printUsage(deps.Stdout)
@@ -114,7 +115,7 @@ func ParseInterspersed(fs *flag.FlagSet, args []string, stderr io.Writer) ([]str
 			break
 		}
 		consumed := len(remaining) - len(rest)
-		if consumed > 0 && remaining[consumed-1] == "--" {
+		if consumed > 0 && terminatedByDoubleDash(fs, remaining[:consumed]) {
 			positional = append(positional, rest...)
 			break
 		}
@@ -122,6 +123,39 @@ func ParseInterspersed(fs *flag.FlagSet, args []string, stderr io.Writer) ([]str
 		remaining = rest[1:]
 	}
 	return positional, nil
+}
+
+type boolFlag interface {
+	IsBoolFlag() bool
+}
+
+func terminatedByDoubleDash(fs *flag.FlagSet, consumed []string) bool {
+	for i := 0; i < len(consumed); i++ {
+		arg := consumed[i]
+		if arg == "--" {
+			return true
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			continue
+		}
+		name := strings.TrimPrefix(arg, "--")
+		if name == arg {
+			name = strings.TrimPrefix(arg, "-")
+		}
+		if strings.ContainsRune(name, '=') {
+			continue
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if bf, ok := f.Value.(boolFlag); ok && bf.IsBoolFlag() {
+			continue
+		}
+		// Non-bool flag without '=' consumes the next argument as its value.
+		i++
+	}
+	return false
 }
 
 func writeError(stderr io.Writer, err error) int {

@@ -6,7 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -158,6 +160,7 @@ func TestClientNonGitDir(t *testing.T) {
 	isolateGitConfig(t)
 
 	dir := t.TempDir()
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	c := New()
 
 	if _, err := c.ShowToplevel(dir); !errors.Is(err, ErrNotGitRepo) {
@@ -192,4 +195,46 @@ func TestClientMissingGitBinary(t *testing.T) {
 	if _, err := c.StagedPaths(dir); !errors.Is(err, ErrGitUnavailable) {
 		t.Errorf("StagedPaths err = %v, want ErrGitUnavailable", err)
 	}
+}
+
+func TestClientExit128DubiousOwnershipNotTreatedAsNonGit(t *testing.T) {
+	dir := t.TempDir()
+	var fakeGit string
+	if runtime.GOOS == "windows" {
+		fakeGit = filepath.Join(dir, "fake-git.cmd")
+		script := "@echo off\r\necho fatal: detected dubious ownership in repository at 'C:/repo' >&2\r\nexit /b 128\r\n"
+		if err := os.WriteFile(fakeGit, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		fakeGit = filepath.Join(dir, "fake-git.sh")
+		script := "#!/bin/sh\necho \"fatal: detected dubious ownership in repository at '/repo'\" >&2\nexit 128\n"
+		if err := os.WriteFile(fakeGit, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	c := &Client{GitBinary: fakeGit}
+
+	checkErr := func(name string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: expected error, got nil", name)
+		}
+		if errors.Is(err, ErrNotGitRepo) || IsNotGit(err) {
+			t.Errorf("%s: exit 128 dubious ownership must not be treated as ErrNotGitRepo, got %v", name, err)
+		}
+		if !strings.Contains(err.Error(), "dubious ownership") {
+			t.Errorf("%s: error %q should include stderr message", name, err.Error())
+		}
+	}
+
+	_, err := c.ShowToplevel(dir)
+	checkErr("ShowToplevel", err)
+	_, err = c.HooksPath(dir)
+	checkErr("HooksPath", err)
+	_, err = c.ConfiguredHooksPath(dir)
+	checkErr("ConfiguredHooksPath", err)
+	_, err = c.StagedPaths(dir)
+	checkErr("StagedPaths", err)
 }

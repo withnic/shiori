@@ -56,6 +56,10 @@ func isProtectedSegment(seg string) bool {
 //
 // The resolved path is normalized via filepath.EvalSymlinks.
 func ResolveRepoRoot(workDir string, gc *gitclient.Client) (string, error) {
+	return resolveRepoRootWithCeiling(workDir, gc, "")
+}
+
+func resolveRepoRootWithCeiling(workDir string, gc *gitclient.Client, ceilingDir string) (string, error) {
 	if workDir == "" {
 		return "", apperr.InvalidArgs("working directory is empty")
 	}
@@ -67,10 +71,19 @@ func ResolveRepoRoot(workDir string, gc *gitclient.Client) (string, error) {
 		gc = gitclient.New()
 	}
 
+	var absCeiling string
+	if ceilingDir != "" {
+		c, cErr := filepath.Abs(ceilingDir)
+		if cErr != nil {
+			return "", apperr.IOFailure("resolve ceiling directory", cErr)
+		}
+		absCeiling = filepath.Clean(c)
+	}
+
 	var root string
 	if top, gitErr := gc.ShowToplevel(absDir); gitErr == nil && top != "" {
 		root = top
-	} else if found, ok := findMarkerAncestor(absDir); ok {
+	} else if found, ok := findMarkerAncestor(absDir, absCeiling); ok {
 		root = found
 	} else {
 		root = absDir
@@ -83,7 +96,7 @@ func ResolveRepoRoot(workDir string, gc *gitclient.Client) (string, error) {
 	return filepath.Clean(realRoot), nil
 }
 
-func findMarkerAncestor(startDir string) (string, bool) {
+func findMarkerAncestor(startDir, ceilingDir string) (string, bool) {
 	dir := filepath.Clean(startDir)
 	for {
 		shioriPath := filepath.Join(dir, ".shiori")
@@ -94,12 +107,22 @@ func findMarkerAncestor(startDir string) (string, bool) {
 		if _, err := os.Stat(gitPath); err == nil {
 			return dir, true
 		}
+		if ceilingDir != "" && sameOSPath(dir, ceilingDir) {
+			return "", false
+		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			return "", false
 		}
 		dir = parent
 	}
+}
+
+func sameOSPath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // ResolveSafePath resolves userPath relative to repoRoot (accepting absolute
