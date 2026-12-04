@@ -19,8 +19,8 @@
 - [x] `internal/shared/apperr` で統一終了コード（`0`〜`5`）と構造化エラーコード（`E_INVALID_ARGS` 〜 `E_IO_FAILURE`）が実装されている
 - [x] `internal/shared/clock` の `FakeClock` が `Sleep(d)` で `Now()` を進め、ロック待ちのテストが実時間を待たずに終わる
 - [x] `internal/shared/pathutil` でリポジトリルート解決（サブディレクトリ・`.git` ファイル〔worktree〕・非 Git フォールバック）、POSIX 正規化、パストラバーサルおよびシンボリックリンク脱出防御、保護パス（`.git/`, `.shiori/`, `.env`, `.env.*`。大文字小文字無視・末尾 `.` 除去・実パスにも適用）拒否、Windows の UNC・別ドライブ・代替データストリーム拒否が動作する
-- [ ] `internal/shared/osfs` でアトミック書込（Windows 共有違反リトライ最大 10 回）、CRLF 正規化・総行数（02 §1 の定義）、`.shiori/index.lock`（`O_CREATE|O_EXCL`・待機 3 秒・stale 回収 10 秒・削除前の再確認）が動作する
-- [ ] `internal/shared/ignore` でルートとサブディレクトリの `.gitignore`・標準ノイズ除外・異常ファイル（0B / >1MB / バイナリ / 先頭 5 行平均 >500 文字 minified）スキップが動作し、否定パターンで保護パス・除外ディレクトリを再包含しない
+- [x] `internal/shared/osfs` でアトミック書込（Windows 共有違反リトライ最大 10 回）、CRLF 正規化・総行数（02 §1 の定義）、`.shiori/index.lock`（`O_CREATE|O_EXCL`・待機 3 秒・stale 回収 10 秒・削除前の再確認）が動作する
+- [x] `internal/shared/ignore` でルートとサブディレクトリの `.gitignore`・標準ノイズ除外・異常ファイル（0B / >1MB / バイナリ / 先頭 5 行平均 >500 文字 minified）スキップが動作し、否定パターンで保護パス・除外ディレクトリを再包含しない
 - [x] `internal/shared/gitclient` が 2 秒タイムアウト・`GIT_OPTIONAL_LOCKS=0` で固定コマンドを実行し、`git` 未インストール・非 Git でもパニックしない
 
 ## 2. 言語別パーサー（Go / TypeScript(JS) / Rust）
