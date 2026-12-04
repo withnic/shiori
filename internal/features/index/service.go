@@ -885,11 +885,11 @@ func formatManualHookNotice(reason string) string {
 func AgentRulesSnippet() string {
 	return `## Repository Exploration Rules (shiori)
 
-- Start with ` + "`shiori find <query>`" + ` to locate symbol coordinates (` + "`<path>:<start>-<end> (<total>L)`" + `).
-- Read only the target range with ` + "`shiori slice <file> <start>-<end>`" + `.
-- Use ` + "`shiori slice <file> all`" + ` only for small files (` + "`<= 80L`" + `).
-- Do not read ` + "`.shiori/index.tsv`" + ` directly; always query through ` + "`shiori find`" + `.
-- Use ` + "`shiori grep <pattern>`" + ` instead of ` + "`rg`" + ` or ` + "`grep`" + ` for text search.
+- Start with ` + "`shiori find <query>`" + ` to locate symbol coordinates (` + "`<path>:<start>-<end> (<total>L)`" + `). Add ` + "`--read 1`" + `..` + "`3`" + ` (` + "`--max-lines 60`" + `) to expand top matches in one turn. Test files are excluded by default; pass ` + "`--include-tests`" + ` when needed.
+- Inspect large files without reading them whole using ` + "`shiori outline <file>`" + `.
+- Read target ranges with ` + "`shiori slice <file> <start>-<end>`" + ` or batch multiple ranges in one command: ` + "`shiori slice f1:10-40 f2:50-90`" + `. Use ` + "`shiori slice <file> all`" + ` only for small files (` + "`<= 80L`" + `).
+- For text search inside huge functions or noisy repositories, use ` + "`shiori grep <pattern> [path] --context 5`" + ` (tests excluded by default; built-in Grep tools are also fine for quick literal searches).
+- Do not read ` + "`.shiori/index.tsv`" + ` directly; always query through ` + "`shiori find`" + ` or ` + "`shiori outline`" + `.
 `
 }
 
